@@ -460,11 +460,9 @@ describe('RedisSubscriber', () => {
       }
       const r1 = await firstPull
       assert.equal(r1.done, false)
-      if (r1.done !== true) {
-        assert.equal(r1.value.kind, 'message')
-        if (r1.value.kind === 'message') {
-          assert.equal(r1.value.payload, 'm1')
-        }
+      assert.equal(r1.value.kind, 'message')
+      if (r1.value.kind === 'message') {
+        assert.equal(r1.value.payload, 'm1')
       }
 
       // Push 3 messages while consumer is paused -> m2 dropped, m3 and m4 kept
@@ -484,18 +482,14 @@ describe('RedisSubscriber', () => {
       const r2 = await iterDrop.next()
       const r3 = await iterDrop.next()
       assert.equal(r2.done, false)
-      if (r2.done !== true) {
-        assert.equal(r2.value.kind, 'message')
-        if (r2.value.kind === 'message') {
-          assert.equal(r2.value.payload, 'm3')
-        }
+      assert.equal(r2.value.kind, 'message')
+      if (r2.value.kind === 'message') {
+        assert.equal(r2.value.payload, 'm3')
       }
       assert.equal(r3.done, false)
-      if (r3.done !== true) {
-        assert.equal(r3.value.kind, 'message')
-        if (r3.value.kind === 'message') {
-          assert.equal(r3.value.payload, 'm4')
-        }
+      assert.equal(r3.value.kind, 'message')
+      if (r3.value.kind === 'message') {
+        assert.equal(r3.value.payload, 'm4')
       }
 
       // Abort while waiting -> generator finishes cleanly

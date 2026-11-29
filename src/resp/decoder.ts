@@ -40,6 +40,20 @@ const BYTE_TILDE = 0x7e // '~'
 const BYTE_PIPE = 0x7c // '|'
 const BYTE_GT = 0x3e // '>'
 
+function copyOwnedBytes(
+  buf: Uint8Array,
+  start: number,
+  end: number,
+): Uint8Array {
+  const len = end - start
+  if (len <= 0) {
+    return new Uint8Array(0)
+  }
+  const out = new Uint8Array(len)
+  out.set(buf.subarray(start, end))
+  return out
+}
+
 type DecoderFrame =
   | {
       readonly kind: 'array'
@@ -309,7 +323,7 @@ export class RespDecoder {
 
       switch (pending.kind) {
         case 'bulk': {
-          const bytes = buf.slice(pos, pos + pending.length)
+          const bytes = copyOwnedBytes(buf, pos, pos + pending.length)
           return {
             kind: 'progress',
             nextPos,
@@ -347,7 +361,7 @@ export class RespDecoder {
             )
           }
           const format = String.fromCharCode(b0, b1, b2)
-          const bytes = buf.slice(pos + 4, pos + pending.length)
+          const bytes = copyOwnedBytes(buf, pos + 4, pos + pending.length)
           return {
             kind: 'progress',
             nextPos,
