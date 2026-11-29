@@ -189,9 +189,13 @@ function makeShardReply(
   return respArray(items)
 }
 
-function findKeyInSlotRange(minSlot: number, maxSlot: number): string {
+function findKeyInSlotRange(
+  minSlot: number,
+  maxSlot: number,
+  prefix = 'key',
+): string {
   for (let i = 0; i < 100000; i += 1) {
-    const candidate = `key-${i}`
+    const candidate = `${prefix}-${i}`
     const slot = keySlot(candidate)
     if (slot >= minSlot && slot <= maxSlot) {
       return candidate
@@ -356,10 +360,10 @@ describe('RedisCluster runtime behavior', () => {
   })
 
   it('handles MOVED (empty-host inheritance), atomic ASKING without mutating slots, TRYAGAIN/CLUSTERDOWN (5003), and maxRedirections (5002)', async () => {
-    const kMoved = findKeyInSlotRange(0, 8191)
-    const kAsk = findKeyInSlotRange(0, 8191)
-    const kLoop = findKeyInSlotRange(0, 8191)
-    const kDown = findKeyInSlotRange(0, 8191)
+    const kMoved = findKeyInSlotRange(0, 8191, 'moved')
+    const kAsk = findKeyInSlotRange(0, 8191, 'ask')
+    const kLoop = findKeyInSlotRange(0, 8191, 'loop')
+    const kDown = findKeyInSlotRange(0, 8191, 'down')
 
     const node2Cmds: string[] = []
     let node1AskHits = 0
@@ -507,9 +511,9 @@ describe('RedisCluster runtime behavior', () => {
   })
 
   it('fast-fails cross-slot (5004) on multi-key commands and cluster.multi(), and reassembles cluster.pipeline() across shards with MOVED/ASK retry', async () => {
-    const keyShard1 = findKeyInSlotRange(0, 8191)
-    const keyShard2 = findKeyInSlotRange(8192, 16383)
-    const keyMoved = findKeyInSlotRange(0, 8191)
+    const keyShard1 = findKeyInSlotRange(0, 8191, 's1')
+    const keyShard2 = findKeyInSlotRange(8192, 16383, 's2')
+    const keyMoved = findKeyInSlotRange(0, 8191, 's1moved')
     assert.notEqual(keySlot(keyShard1), keySlot(keyShard2))
 
     let shard1Port = 0
@@ -537,6 +541,18 @@ describe('RedisCluster runtime behavior', () => {
       }
       if (op === 'GET') {
         socket.write(respBulk(`s2:${cmd.args[1] ?? ''}`))
+        return
+      }
+      if (op === 'MULTI') {
+        socket.write(respSimple('OK'))
+        return
+      }
+      if (op === 'SET' || op === 'INCR') {
+        socket.write(respSimple('QUEUED'))
+        return
+      }
+      if (op === 'EXEC') {
+        socket.write(respArray([respSimple('OK'), respInt(1)]))
         return
       }
       socket.write(respSimple('OK'))
