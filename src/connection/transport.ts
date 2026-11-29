@@ -29,14 +29,25 @@ export type TransportConnector = (
   signal?: AbortSignal,
 ) => Promise<ConnectedSocket>
 
-function normalizeCa(
-  ca: RedisTlsOptions['ca'],
-): string | Uint8Array | undefined {
+function normalizePem(value: string | Uint8Array | undefined): string | undefined {
+  if (value === undefined) {
+    return undefined
+  }
+  if (typeof value === 'string') {
+    return value
+  }
+  return new TextDecoder('utf-8').decode(value)
+}
+
+function normalizeCa(ca: RedisTlsOptions['ca']): string | undefined {
   if (ca === undefined) {
     return undefined
   }
-  if (typeof ca === 'string' || ca instanceof Uint8Array) {
+  if (typeof ca === 'string') {
     return ca
+  }
+  if (ca instanceof Uint8Array) {
+    return new TextDecoder('utf-8').decode(ca)
   }
   const dec = new TextDecoder('utf-8')
   const parts: string[] = []
@@ -131,9 +142,9 @@ export function connectTransport(
           keepAlive: boolean
           keepAliveInitialDelay: number
           family?: 4 | 6
-          ca?: string | Uint8Array
-          cert?: string | Uint8Array
-          key?: string | Uint8Array
+          ca?: string
+          cert?: string
+          key?: string
           servername?: string
           rejectUnauthorized?: boolean
           ALPNProtocols?: string[]
@@ -156,11 +167,13 @@ export function connectTransport(
         if (normalizedCa !== undefined) {
           connectOpts.ca = normalizedCa
         }
-        if (tlsOpts.cert !== undefined) {
-          connectOpts.cert = tlsOpts.cert
+        const normalizedCert = normalizePem(tlsOpts.cert)
+        if (normalizedCert !== undefined) {
+          connectOpts.cert = normalizedCert
         }
-        if (tlsOpts.key !== undefined) {
-          connectOpts.key = tlsOpts.key
+        const normalizedKey = normalizePem(tlsOpts.key)
+        if (normalizedKey !== undefined) {
+          connectOpts.key = normalizedKey
         }
         if (tlsOpts.rejectUnauthorized !== undefined) {
           connectOpts.rejectUnauthorized = tlsOpts.rejectUnauthorized
