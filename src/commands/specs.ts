@@ -214,11 +214,19 @@ function appendKeyValuePairs(
     | readonly (readonly [RedisKey, RespArg])[],
 ): RedisKey[] {
   const keys: RedisKey[] = []
-  for (const pair of entries) {
-    const k = pair[0]
-    const v = pair[1]
-    keys.push(k)
-    args.push(k, v)
+  if ('size' in entries) {
+    entries.forEach((v, k) => {
+      keys.push(k)
+      args.push(k, v)
+    })
+  } else {
+    for (let i = 0; i < entries.length; i += 1) {
+      const pair = entries[i]
+      if (pair !== undefined) {
+        keys.push(pair[0])
+        args.push(pair[0], pair[1])
+      }
+    }
   }
   return keys
 }

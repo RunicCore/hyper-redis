@@ -217,10 +217,21 @@ import type {
   ZRangeOptions,
 } from './types.ts'
 
+import { decodeReplyForSpec } from './decoders.ts'
+
 export { decodeReplyForSpec } from './decoders.ts'
 
 export abstract class RedisCommandsBase {
-  abstract exec<T>(spec: CommandSpec<T>, opts?: CommandCallOptions): Promise<T>
+  protected abstract dispatchSpec(
+    spec: CommandSpec<unknown>,
+    opts?: CommandCallOptions,
+  ): Promise<RespValue>
+
+  async exec<T>(spec: CommandSpec<T>, opts?: CommandCallOptions): Promise<T> {
+    const reply = await this.dispatchSpec(spec, opts)
+    return decodeReplyForSpec(spec, reply)
+  }
+
   abstract raw(name: string, ...args: RespArg[]): Promise<RespValue>
   abstract rawWithAttrs(name: string, ...args: RespArg[]): Promise<RespReply>
 
