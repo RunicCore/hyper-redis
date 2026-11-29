@@ -143,12 +143,12 @@ class MockClient extends RedisCommandsBase {
     this.transport = transport
   }
 
-  override async exec<T>(
-    spec: CommandSpec<T>,
+  protected override async dispatchSpec(
+    spec: CommandSpec<unknown>,
     opts?: CommandCallOptions,
-  ): Promise<T> {
+  ): Promise<RespValue> {
     const reply = await this.transport.sendRaw(spec.args, opts)
-    return decodeReplyForSpec(spec, reply.value)
+    return reply.value
   }
 
   override async raw(name: string, ...args: RespArg[]): Promise<RespValue> {
