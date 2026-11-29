@@ -444,6 +444,7 @@ describe('RedisConnection', () => {
   it('handles AbortSignal for unsent, in-flight normal, and in-flight blocking/multi commands', async () => {
     const receivedCmds: string[] = []
     let releaseHold: (() => void) | undefined
+    const deferredAfterHold: (() => void)[] = []
 
     const server = await startMockServer((cmd, socket) => {
       const op = cmd.args[0]?.toUpperCase()
@@ -454,7 +455,14 @@ describe('RedisConnection', () => {
       receivedCmds.push(cmd.args.join(' '))
       if (op === 'HOLD') {
         releaseHold = (): void => {
+          releaseHold = undefined
           socket.write(respSimple('HELD_REPLY'))
+          while (deferredAfterHold.length > 0) {
+            const fn = deferredAfterHold.shift()
+            if (fn !== undefined) {
+              fn()
+            }
+          }
         }
         return
       }
@@ -462,7 +470,14 @@ describe('RedisConnection', () => {
         // Never replies until disconnect
         return
       }
-      socket.write(respSimple(cmd.args.join(' ')))
+      const replyLine = respSimple(cmd.args.join(' '))
+      if (releaseHold !== undefined) {
+        deferredAfterHold.push(() => {
+          socket.write(replyLine)
+        })
+        return
+      }
+      socket.write(replyLine)
     })
 
     const conn = new RedisConnection({
