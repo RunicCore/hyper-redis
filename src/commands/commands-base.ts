@@ -217,7 +217,17 @@ import type {
   ZRangeOptions,
 } from './types.ts'
 
-import { decodeReplyForSpec } from './decoders.ts'
+import { makeReplyError } from '../errors.ts'
+import {
+  decodeInt,
+  decodeNullableBytes,
+  decodeNullableString,
+  decodeNullableStringArray,
+  decodeOkOrNull,
+  decodeReplyForSpec,
+  decodeString,
+  decodeStringMap,
+} from './decoders.ts'
 
 export { decodeReplyForSpec } from './decoders.ts'
 
@@ -226,6 +236,17 @@ export abstract class RedisCommandsBase {
     spec: CommandSpec<unknown>,
     opts?: CommandCallOptions,
   ): Promise<RespValue>
+
+  protected async sendChecked(
+    spec: CommandSpec<unknown>,
+    opts?: CommandCallOptions,
+  ): Promise<RespValue> {
+    const reply = await this.dispatchSpec(spec, opts)
+    if (reply.kind === 'error') {
+      throw makeReplyError(reply.prefix, reply.message, spec.name)
+    }
+    return reply
+  }
 
   async exec<T>(spec: CommandSpec<T>, opts?: CommandCallOptions): Promise<T> {
     const reply = await this.dispatchSpec(spec, opts)
@@ -239,24 +260,24 @@ export abstract class RedisCommandsBase {
   // Strings & Bitmaps
   // ==========================================================================
 
-  get(key: RedisKey, opts?: CommandCallOptions): Promise<string | null> {
-    return this.exec(getSpec(key), opts)
+  async get(key: RedisKey, opts?: CommandCallOptions): Promise<string | null> {
+    return decodeNullableString(await this.sendChecked(getSpec(key), opts))
   }
 
-  getBytes(
+  async getBytes(
     key: RedisKey,
     opts?: CommandCallOptions,
   ): Promise<Uint8Array | null> {
-    return this.exec(getBytesSpec(key), opts)
+    return decodeNullableBytes(await this.sendChecked(getBytesSpec(key), opts))
   }
 
-  set(
+  async set(
     key: RedisKey,
     value: RespArg,
     setOpts?: SetOptions,
     callOpts?: CommandCallOptions,
   ): Promise<boolean> {
-    return this.exec(setSpec(key, value, setOpts), callOpts)
+    return decodeOkOrNull(await this.sendChecked(setSpec(key, value, setOpts), callOpts))
   }
 
   setGet(
@@ -268,11 +289,11 @@ export abstract class RedisCommandsBase {
     return this.exec(setGetSpec(key, value, setOpts), callOpts)
   }
 
-  mGet(
+  async mGet(
     keys: readonly RedisKey[],
     opts?: CommandCallOptions,
   ): Promise<readonly (string | null)[]> {
-    return this.exec(mGetSpec(keys), opts)
+    return decodeNullableStringArray(await this.sendChecked(mGetSpec(keys), opts))
   }
 
   mGetBytes(
@@ -312,8 +333,8 @@ export abstract class RedisCommandsBase {
     return this.exec(getExSpec(key, getExOpts), callOpts)
   }
 
-  incr(key: RedisKey, opts?: CommandCallOptions): Promise<number> {
-    return this.exec(incrSpec(key), opts)
+  async incr(key: RedisKey, opts?: CommandCallOptions): Promise<number> {
+    return decodeInt(await this.sendChecked(incrSpec(key), opts))
   }
 
   incrBy(
@@ -437,8 +458,8 @@ export abstract class RedisCommandsBase {
   // Keys & Server
   // ==========================================================================
 
-  del(keys: readonly RedisKey[], opts?: CommandCallOptions): Promise<number> {
-    return this.exec(delSpec(keys), opts)
+  async del(keys: readonly RedisKey[], opts?: CommandCallOptions): Promise<number> {
+    return decodeInt(await this.sendChecked(delSpec(keys), opts))
   }
 
   unlink(
@@ -571,8 +592,8 @@ export abstract class RedisCommandsBase {
     } while (cursor !== '0')
   }
 
-  ping(message?: string, opts?: CommandCallOptions): Promise<string> {
-    return this.exec(pingSpec(message), opts)
+  async ping(message?: string, opts?: CommandCallOptions): Promise<string> {
+    return decodeString(await this.sendChecked(pingSpec(message), opts))
   }
 
   echo(message: string, opts?: CommandCallOptions): Promise<string> {
@@ -681,11 +702,11 @@ export abstract class RedisCommandsBase {
     return this.exec(hMGetBytesSpec(key, fields), opts)
   }
 
-  hGetAll(
+  async hGetAll(
     key: RedisKey,
     opts?: CommandCallOptions,
   ): Promise<Map<string, string>> {
-    return this.exec(hGetAllSpec(key), opts)
+    return decodeStringMap(await this.sendChecked(hGetAllSpec(key), opts))
   }
 
   hGetAllBytes(

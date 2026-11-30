@@ -1,3 +1,4 @@
+import { fetch } from '@hyperts/sys/fetch'
 import { env, exit } from '@hyperts/sys/process'
 import { build, freeze, realmLocal, serve } from '@hyperts/threads'
 
@@ -23,11 +24,20 @@ const cfg = freeze(
     const parsedPort = rawPort !== undefined ? Number(rawPort) : 16379
     const port =
       Number.isInteger(parsedPort) && parsedPort > 0 ? parsedPort : 16379
-    const password = env['REDIS_PASSWORD']
+    const rawPassword = env['REDIS_PASSWORD']
+    const password = rawPassword !== undefined ? `${rawPassword}` : ''
+    if (password.length > 0) {
+      return {
+        host,
+        port,
+        password,
+        protocol: 3,
+        reconnect: false,
+      }
+    }
     return {
       host,
       port,
-      ...(password !== undefined ? { password } : {}),
       protocol: 3,
       reconnect: false,
     }
