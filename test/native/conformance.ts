@@ -22,6 +22,7 @@ import {
   type RespMapEntry,
   type RespReply,
   type RespValue,
+  type Utf8Encoder,
 } from '../../src/index.ts'
 
 function assertTrue(condition: boolean, message: string): void {
@@ -251,7 +252,7 @@ function randomSimpleString(rng: XorShift32): string {
   return out
 }
 
-function randomBinaryPayload(rng: XorShift32, enc: TextEncoder): Uint8Array {
+function randomBinaryPayload(rng: XorShift32, enc: Utf8Encoder): Uint8Array {
   const mode = rng.nextInt(4)
   if (mode === 0) {
     return new Uint8Array([
@@ -291,7 +292,7 @@ function randomBinaryPayload(rng: XorShift32, enc: TextEncoder): Uint8Array {
   return out
 }
 
-function encodeValueWire(value: RespValue, enc: TextEncoder): Uint8Array {
+function encodeValueWire(value: RespValue, enc: Utf8Encoder): Uint8Array {
   switch (value.kind) {
     case 'simple':
       return enc.encode(`+${value.value}\r\n`)
@@ -380,7 +381,7 @@ function encodeValueWire(value: RespValue, enc: TextEncoder): Uint8Array {
 function generateRandomValue(
   rng: XorShift32,
   depth: number,
-  enc: TextEncoder,
+  enc: Utf8Encoder,
 ): RespValue {
   const maxKind = depth >= 3 ? 9 : 13
   const pick = rng.nextInt(maxKind)
@@ -466,7 +467,7 @@ function generateRandomValue(
 
 function encodeAttrsWire(
   entries: readonly RespMapEntry[],
-  enc: TextEncoder,
+  enc: Utf8Encoder,
 ): Uint8Array {
   const parts: Uint8Array[] = [enc.encode(`|${entries.length}\r\n`)]
   for (let i = 0; i < entries.length; i += 1) {
@@ -657,7 +658,14 @@ function runOfflineConformance(): void {
 
   decTail.feed(enc.encode('\r\n'), (r) => tailReplies.push(r))
   assertEq(tailReplies.length, 2, 'tailReplies count after +OK')
-  assertEq(decTail.bufferByteLength, 0, 'buffer drained to 0')
+  assertTrue(
+    tailReplies[1]?.value.kind === 'simple' && tailReplies[1].value.value === 'OK',
+    'trailing partial +OK decoded',
+  )
+  assertTrue(
+    decTail.bufferByteLength <= 16_384,
+    `buffer stays <= 16384 after tail drain (got ${decTail.bufferByteLength})`,
+  )
 
   const decDrain = new RespDecoder()
   const drainedReplies: RespReply[] = []

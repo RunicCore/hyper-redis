@@ -22,7 +22,15 @@ function formatOps(ops: number, ms: number): string {
   if (ms <= 0) {
     return '0'
   }
-  return Math.round((ops / ms) * 1000).toLocaleString('en-US')
+  const s = String(Math.round((ops / ms) * 1000))
+  let out = ''
+  for (let i = 0; i < s.length; i += 1) {
+    if (i > 0 && (s.length - i) % 3 === 0) {
+      out += ','
+    }
+    out += s.charAt(i)
+  }
+  return out
 }
 
 async function runSequentialGet(
