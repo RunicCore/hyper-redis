@@ -632,4 +632,163 @@ describe('RedisSentinelClient', () => {
       await masterB.close()
     }
   })
+
+  it('re-arms polling and re-establishes event watcher on healthy Sentinel 2 when watched Sentinel 1 drops', async () => {
+    const watcherState: {
+      s1: Socket | undefined
+      s2: Socket | undefined
+      s2SubCount: number
+    } = { s1: undefined, s2: undefined, s2SubCount: 0 }
+
+    const masterA = await startMockServer((cmd, socket) => {
+      const op = cmd.args[0]?.toUpperCase()
+      if (op === 'HELLO') {
+        socket.write('%1\r\n+proto\r\n:3\r\n')
+        return
+      }
+      if (op === 'ROLE') {
+        socket.write(respMasterRole())
+        return
+      }
+      socket.write(respSimple('OK'))
+    })
+
+    const masterB = await startMockServer((cmd, socket) => {
+      const op = cmd.args[0]?.toUpperCase()
+      if (op === 'HELLO') {
+        socket.write('%1\r\n+proto\r\n:3\r\n')
+        return
+      }
+      if (op === 'ROLE') {
+        socket.write(respMasterRole())
+        return
+      }
+      socket.write(respSimple('OK'))
+    })
+
+    let activeMasterPort = masterA.port
+
+    const sentinel1 = await startMockServer((cmd, socket) => {
+      const op = cmd.args[0]?.toUpperCase()
+      if (op === 'HELLO') {
+        socket.write('%1\r\n+proto\r\n:3\r\n')
+        return
+      }
+      if (op === 'SUBSCRIBE') {
+        watcherState.s1 = socket
+        const ch = cmd.args[1] ?? ''
+        socket.write(respPush([respBulk('subscribe'), respBulk(ch), respInt(1)]))
+        return
+      }
+      if (
+        op === 'SENTINEL' &&
+        cmd.args[1]?.toLowerCase() === 'get-master-addr-by-name'
+      ) {
+        socket.write(
+          respArray([respBulk('127.0.0.1'), respBulk(String(activeMasterPort))]),
+        )
+        return
+      }
+      if (op === 'SENTINEL' && cmd.args[1]?.toLowerCase() === 'replicas') {
+        socket.write(respArray([]))
+        return
+      }
+      socket.write(respSimple('OK'))
+    })
+
+    const sentinel2 = await startMockServer((cmd, socket) => {
+      const op = cmd.args[0]?.toUpperCase()
+      if (op === 'HELLO') {
+        socket.write('%1\r\n+proto\r\n:3\r\n')
+        return
+      }
+      if (op === 'SUBSCRIBE') {
+        watcherState.s2 = socket
+        watcherState.s2SubCount += 1
+        const ch = cmd.args[1] ?? ''
+        socket.write(respPush([respBulk('subscribe'), respBulk(ch), respInt(1)]))
+        return
+      }
+      if (
+        op === 'SENTINEL' &&
+        cmd.args[1]?.toLowerCase() === 'get-master-addr-by-name'
+      ) {
+        socket.write(
+          respArray([respBulk('127.0.0.1'), respBulk(String(activeMasterPort))]),
+        )
+        return
+      }
+      if (op === 'SENTINEL' && cmd.args[1]?.toLowerCase() === 'replicas') {
+        socket.write(respArray([]))
+        return
+      }
+      socket.write(respSimple('OK'))
+    })
+
+    // Initial discoverMaster() queries index 0 (sentinel2) and advances sentinelIdx to 1,
+    // so startWatcher() establishes the initial event watcher on sentinel1.
+    const client = createSentinelClient({
+      sentinels: [
+        { host: '127.0.0.1', port: sentinel2.port },
+        { host: '127.0.0.1', port: sentinel1.port },
+      ],
+      masterName: 'mymaster',
+      watchEvents: true,
+      pollIntervalMs: 30,
+    })
+
+    let sentinel1Closed = false
+    try {
+      await client.connect()
+      assert.equal(client.getMasterAddress()?.port, masterA.port)
+      assert.equal(watcherState.s1 !== undefined, true)
+      assert.equal(watcherState.s2 === undefined, true)
+
+      // Drop watched Sentinel 1's TCP socket and stop accepting new connections on it
+      sentinel1Closed = true
+      await sentinel1.close()
+
+      // Wait for polling to re-arm and re-establish the event watcher on healthy Sentinel 2
+      for (let i = 0; i < 80; i += 1) {
+        if (watcherState.s2 !== undefined && watcherState.s2SubCount >= 4) {
+          break
+        }
+        await waitMs(15)
+      }
+      const s2Socket = watcherState.s2
+      assert.notEqual(s2Socket, undefined)
+      assert.equal(watcherState.s2SubCount >= 4, true)
+      await waitMs(20)
+
+      // Publish +switch-master on Sentinel 2 and verify client reacts and switches to masterB
+      activeMasterPort = masterB.port
+      if (s2Socket !== undefined) {
+        s2Socket.write(
+          respPush([
+            respBulk('message'),
+            respBulk('+switch-master'),
+            respBulk(
+              `mymaster 127.0.0.1 ${masterA.port} 127.0.0.1 ${masterB.port}`,
+            ),
+          ]),
+        )
+      }
+
+      for (let i = 0; i < 60; i += 1) {
+        if (client.getMasterAddress()?.port === masterB.port) {
+          break
+        }
+        await waitMs(15)
+      }
+      assert.equal(client.getMasterAddress()?.port, masterB.port)
+    } finally {
+      await client.close()
+      if (!sentinel1Closed) {
+        await sentinel1.close()
+      }
+      await sentinel2.close()
+      await masterA.close()
+      await masterB.close()
+    }
+  })
 })

@@ -654,4 +654,50 @@ describe('RedisConnection', () => {
       await server.close()
     }
   })
+
+  it('aborts connect(signal) immediately during stalled HELLO 3 handshake and resets to idle', async () => {
+    let helloReceived = false
+    const server = await startMockServer((cmd) => {
+      if (cmd.args[0]?.toUpperCase() === 'HELLO') {
+        helloReceived = true
+        // Intentionally stall without replying to HELLO 3
+      }
+    })
+
+    const conn = new RedisConnection({
+      host: '127.0.0.1',
+      port: server.port,
+      connectTimeoutMs: 5_000,
+      reconnect: false,
+    })
+
+    const ac = new AbortController()
+    try {
+      const startedAt = Date.now()
+      const connectPromise = conn.connect(ac.signal)
+
+      for (let i = 0; i < 100; i += 1) {
+        if (helloReceived) {
+          break
+        }
+        await new Promise<void>((r) => setTimeout(r, 5))
+      }
+      assert.equal(helloReceived, true)
+      assert.equal(conn.status, 'handshaking')
+
+      ac.abort()
+      await assert.rejects(
+        () => connectPromise,
+        (err: unknown) =>
+          err instanceof RedisConnectionError &&
+          err.code === ERR_CONNECTION_CLOSED,
+      )
+      const elapsedMs = Date.now() - startedAt
+      assert.equal(elapsedMs < 2_000, true)
+      assert.equal(conn.status, 'idle')
+    } finally {
+      await conn.close()
+      await server.close()
+    }
+  })
 })

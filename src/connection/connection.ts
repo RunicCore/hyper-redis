@@ -596,6 +596,18 @@ export class RedisConnection implements CommandTransport {
       )
     }
 
+    if (signal?.aborted) {
+      destroySocketQuietly(connected.socket)
+      if (!this.closing && this.state.kind === 'connecting') {
+        this.setState({ kind: 'idle' })
+      }
+      throw new RedisConnectionError(
+        ERR_CONNECTION_CLOSED,
+        `Connect aborted (${this.endpointLabel})`,
+        this.endpointLabel,
+      )
+    }
+
     const socket = connected.socket
     this.decoder.reset()
     this.writePaused = false
@@ -608,18 +620,40 @@ export class RedisConnection implements CommandTransport {
         : Promise.resolve()
     this.setState({ kind: 'handshaking', socket, promise: currentPromise })
 
+    let abortedDuringHandshake = false
+    const onHandshakeAbort = (): void => {
+      abortedDuringHandshake = true
+      const abortErr = new RedisConnectionError(
+        ERR_CONNECTION_CLOSED,
+        `Connect aborted (${this.endpointLabel})`,
+        this.endpointLabel,
+      )
+      if (this.activeSocket === socket) {
+        this.teardownActiveSocket()
+      }
+      this.rejectAllInFlight(abortErr)
+    }
+    if (signal !== undefined) {
+      signal.addEventListener('abort', onHandshakeAbort, { once: true })
+    }
+
     try {
       await this.runHandshake(socket)
     } catch (err) {
       if (this.activeSocket === socket) {
         this.teardownActiveSocket()
       }
-      const handshakeErr =
-        err instanceof RedisError &&
-        !(
-          err instanceof RedisConnectionError &&
-          err.code === ERR_CONNECTION_CLOSED
-        )
+      const handshakeErr = abortedDuringHandshake
+        ? new RedisConnectionError(
+            ERR_CONNECTION_CLOSED,
+            `Connect aborted (${this.endpointLabel})`,
+            this.endpointLabel,
+          )
+        : err instanceof RedisError &&
+            !(
+              err instanceof RedisConnectionError &&
+              err.code === ERR_CONNECTION_CLOSED
+            )
           ? err
           : new RedisConnectionError(
               ERR_HANDSHAKE_FAILED,
@@ -636,6 +670,26 @@ export class RedisConnection implements CommandTransport {
         this.setState({ kind: 'idle' })
       }
       throw handshakeErr
+    } finally {
+      if (signal !== undefined) {
+        signal.removeEventListener('abort', onHandshakeAbort)
+      }
+    }
+
+    if (abortedDuringHandshake || signal?.aborted) {
+      if (this.activeSocket === socket) {
+        this.teardownActiveSocket()
+      }
+      this.decoder.reset()
+      this.refreshDeadlineTimer()
+      if (!this.closing) {
+        this.setState({ kind: 'idle' })
+      }
+      throw new RedisConnectionError(
+        ERR_CONNECTION_CLOSED,
+        `Connect aborted (${this.endpointLabel})`,
+        this.endpointLabel,
+      )
     }
 
     if (
