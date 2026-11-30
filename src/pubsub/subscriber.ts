@@ -60,6 +60,7 @@ export interface PubSubMessagesOptions {
 
 export interface RedisSubscriberOptions {
   readonly connector?: TransportConnector
+  readonly onDisconnect?: () => void
 }
 
 function extractString(v: RespValue, dec: Utf8Decoder): string | undefined {
@@ -135,6 +136,9 @@ export class RedisSubscriber {
         this.handleBeforeReady(conn),
       onDisconnect: (): void => {
         this.pendingSunsubCount = 0
+        if (opts?.onDisconnect !== undefined) {
+          opts.onDisconnect()
+        }
         if (this.conn.isClosed) {
           this.notifyCloseHooks()
         }

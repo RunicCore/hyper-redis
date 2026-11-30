@@ -418,7 +418,7 @@ const loaded = await sessions.get('s1')
 | `reconnectBaseDelayMs` | `number` | `50` | Initial reconnect backoff delay in milliseconds. |
 | `reconnectMaxDelayMs` | `number` | `5_000` | Maximum reconnect backoff delay in milliseconds. |
 | `readOnly` | `boolean` | `false` | Sends `READONLY` during post-handshake setup (used for replicas). |
-| `lazyConnect` | `boolean` | `false` | Defers connection until first command or explicit `connect()`. |
+| `lazyConnect` | `boolean` | `false` | Accepted for compatibility; connections always start in `'idle'` and connect on explicit `connect()` or the first command. |
 | `drainTimeoutMs` | `number` | `5_000` | Maximum time `close()` waits for in-flight commands to settle. |
 | `maxNestingDepth` | `number` | `64` | Maximum nested RESP container depth before throwing `2003`. |
 | `maxBulkBytes` | `number` | `536_870_912` | Maximum bulk string byte length (512 MiB) before throwing `2003`. |

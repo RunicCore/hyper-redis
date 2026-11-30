@@ -870,18 +870,30 @@ export class RedisSentinelClient extends RedisCommandsBase {
       if (node === undefined) {
         continue
       }
-      const sub = new RedisSubscriber(
-        this.buildSentinelClientConfig(node),
-        this.cfg.connector !== undefined
+      let sub: RedisSubscriber | undefined = undefined
+      const onWatcherDisconnect = (): void => {
+        if (this.closing || sub === undefined || this.watcher !== sub) {
+          return
+        }
+        this.stopWatcherImmediate()
+        this.schedulePollTimer()
+      }
+      sub = new RedisSubscriber(this.buildSentinelClientConfig(node), {
+        ...(this.cfg.connector !== undefined
           ? { connector: this.cfg.connector }
-          : undefined,
-      )
+          : {}),
+        onDisconnect: onWatcherDisconnect,
+      })
       try {
         await sub.connect()
         await sub.subscribe('+switch-master', '+sdown', '-sdown', '+reboot')
         if (this.closing) {
           sub.disconnect()
           return false
+        }
+        if (sub.status === 'closed') {
+          sub.disconnect()
+          continue
         }
         this.watcher = sub
         this.watcherUnsub = sub.onMessage((msg: PubSubMessage): void => {
