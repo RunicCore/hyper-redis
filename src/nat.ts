@@ -11,10 +11,7 @@ export type NatMap =
 function isReadonlyMap(
   value: Readonly<Record<string, HostPort>> | ReadonlyMap<string, HostPort>,
 ): value is ReadonlyMap<string, HostPort> {
-  return (
-    value instanceof Map ||
-    ('get' in value && typeof value.get === 'function')
-  )
+  return value instanceof Map
 }
 
 export function formatHostPortKey(host: string, port: number): string {

@@ -94,24 +94,23 @@ export function connectTransport(
 
     switch (ep.kind) {
       case 'tcp': {
-        const tcpOpts: {
-          host: string
-          port: number
-          noDelay: boolean
-          keepAlive: boolean
-          keepAliveInitialDelay: number
-          family?: 4 | 6
-        } = {
-          host: ep.host,
-          port: ep.port,
-          noDelay: config.noDelay,
-          keepAlive: config.keepAlive,
-          keepAliveInitialDelay: config.keepAliveInitialDelayMs,
-        }
-        if (config.family !== undefined) {
-          tcpOpts.family = config.family
-        }
-        socket = netConnect(tcpOpts)
+        socket =
+          config.family !== undefined
+            ? netConnect({
+                host: ep.host,
+                port: ep.port,
+                noDelay: config.noDelay,
+                keepAlive: config.keepAlive,
+                keepAliveInitialDelay: config.keepAliveInitialDelayMs,
+                family: config.family,
+              })
+            : netConnect({
+                host: ep.host,
+                port: ep.port,
+                noDelay: config.noDelay,
+                keepAlive: config.keepAlive,
+                keepAliveInitialDelay: config.keepAliveInitialDelayMs,
+              })
         tlsSocket = undefined
         failCode = ERR_CONNECT_FAILED
         break
