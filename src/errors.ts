@@ -47,10 +47,7 @@ export class RedisError extends Error {
   readonly code: number
 
   constructor(code: number, message: string, options?: ErrorOptions) {
-    super(
-      message,
-      { cause: options !== undefined ? options.cause : undefined },
-    )
+    super(message, options)
     this.name = 'RedisError'
     this.code = code
   }
