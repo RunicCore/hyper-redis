@@ -97,8 +97,12 @@ for _ in $(seq 1 80); do
     fi
   done
   if [ "$ALL_OK" -eq 1 ]; then
-    CLUSTER_OK=1
-    break
+    ONLINE_COUNT="$(docker exec "${CONTAINERS[0]}" redis-cli --raw cluster shards 2>/dev/null | grep -cx 'online' || true)"
+    SLAVE_COUNT="$(docker exec "${CONTAINERS[0]}" redis-cli cluster nodes 2>/dev/null | grep -c 'slave' || true)"
+    if [ "$SLAVE_COUNT" -ge 3 ] && [ "$ONLINE_COUNT" -ge 6 ]; then
+      CLUSTER_OK=1
+      break
+    fi
   fi
   sleep 0.25
 done

@@ -307,7 +307,14 @@ export class RespDecoder {
     if (this.pendingBulk.kind !== 'none') {
       const pending = this.pendingBulk
       const need = pending.length + 2
-      if (end - pos < need) {
+      const avail = end - pos
+      if (avail === pending.length + 1 && buf[pos + pending.length] !== BYTE_CR) {
+        throw new RedisProtocolError(
+          ERR_INVALID_PROTOCOL,
+          'Missing CR after RESP bulk payload',
+        )
+      }
+      if (avail < need) {
         return { kind: 'need-more' }
       }
       const cr = buf[pos + pending.length]
