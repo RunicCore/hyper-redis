@@ -615,7 +615,11 @@ export class RedisConnection implements CommandTransport {
         this.teardownActiveSocket()
       }
       const handshakeErr =
-        err instanceof RedisError
+        err instanceof RedisError &&
+        !(
+          err instanceof RedisConnectionError &&
+          err.code === ERR_CONNECTION_CLOSED
+        )
           ? err
           : new RedisConnectionError(
               ERR_HANDSHAKE_FAILED,
