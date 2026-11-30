@@ -834,7 +834,7 @@ export class RedisSentinelClient extends RedisCommandsBase {
         continue
       }
       const client = new RedisClient(
-        this.buildDataClientConfig(item.addr, true),
+        this.buildDataClientConfig(item.addr, false),
         this.cfg.connector !== undefined
           ? { connector: this.cfg.connector }
           : undefined,

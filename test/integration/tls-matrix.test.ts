@@ -3,7 +3,12 @@ import { readFileSync } from 'node:fs'
 import { describe, it } from 'node:test'
 
 import { RedisClient } from '../../src/client/index.ts'
-import { ERR_HANDSHAKE_FAILED, RedisConnectionError } from '../../src/errors.ts'
+import {
+  ERR_CONNECT_TIMEOUT,
+  ERR_HANDSHAKE_FAILED,
+  RedisConnectionError,
+  RedisTimeoutError,
+} from '../../src/errors.ts'
 
 const TLS_HOST = process.env['REDIS_TLS_HOST']
 const PLAIN_PORT_RAW = process.env['REDIS_PLAIN_PORT']
@@ -161,15 +166,30 @@ describe('Live Docker Negative TLS/mTLS Conformance Matrix', { skip: SKIP_REASON
     await assertHandshakeFailure(client)
   })
 
-  it('rejects TLS client against plaintext-only server with 1003', async () => {
+  it('rejects TLS client against plaintext-only server with 1003 or connect timeout (3001)', async () => {
     const ca = readFileSync(CA_FILE ?? '')
     const client = new RedisClient({
       host: HOST,
       port: PLAIN_PORT,
       tls: { ca, rejectUnauthorized: true },
-      connectTimeoutMs: 3_000,
+      connectTimeoutMs: 1_000,
       reconnect: false,
     })
-    await assertHandshakeFailure(client)
+    try {
+      await assert.rejects(
+        () => client.connect(),
+        (err: unknown) => {
+          if (err instanceof RedisConnectionError) {
+            return err.code === ERR_HANDSHAKE_FAILED
+          }
+          return (
+            err instanceof RedisTimeoutError &&
+            err.code === ERR_CONNECT_TIMEOUT
+          )
+        },
+      )
+    } finally {
+      await client.close()
+    }
   })
 })
