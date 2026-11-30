@@ -371,7 +371,8 @@ describe('RedisSentinelClient', () => {
 
     try {
       await preferReplicaClient.connect()
-      assert.equal(replicaReadOnlySent, true)
+      // Non-cluster Sentinel replicas do NOT accept Cluster-only READONLY
+      assert.equal(replicaReadOnlySent, false)
       assert.deepEqual(preferReplicaClient.getReplicaAddresses(), [
         { host: '127.0.0.1', port: healthyReplica.port },
       ])
