@@ -146,14 +146,11 @@ export function realmConfigToRedisConfig(
 }
 
 function realmSentinelConfigToSentinelConfig(
-  cfg: Shared<RealmRedisSentinelConfig> | RealmRedisSentinelConfig,
+  cfg: Shared<RealmRedisSentinelConfig>,
 ): RedisSentinelConfig {
   const sentinels: SentinelNodeConfig[] = []
-  for (let i = 0; i < cfg.sentinels.length; i += 1) {
-    const node = cfg.sentinels[i]
-    if (node !== undefined) {
-      sentinels.push({ host: node.host, port: node.port })
-    }
+  for (const node of cfg.sentinels) {
+    sentinels.push({ host: node.host, port: node.port })
   }
 
   return {
@@ -183,14 +180,11 @@ function realmSentinelConfigToSentinelConfig(
 }
 
 function realmClusterConfigToClusterConfig(
-  cfg: Shared<RealmRedisClusterConfig> | RealmRedisClusterConfig,
+  cfg: Shared<RealmRedisClusterConfig>,
 ): RedisClusterConfig {
   const rootNodes: HostPort[] = []
-  for (let i = 0; i < cfg.rootNodes.length; i += 1) {
-    const node = cfg.rootNodes[i]
-    if (node !== undefined) {
-      rootNodes.push({ host: node.host, port: node.port })
-    }
+  for (const node of cfg.rootNodes) {
+    rootNodes.push({ host: node.host, port: node.port })
   }
 
   return {
