@@ -1,3 +1,4 @@
+import { U8x16 } from '#simd'
 import {
   ERR_INVALID_PREFIX,
   ERR_INVALID_PROTOCOL,
@@ -21,6 +22,8 @@ const DEFAULT_MAX_COLLECTION_LEN = 16_777_216
 const SHRINK_THRESHOLD = 65_536
 const SHRINK_TARGET = 16_384
 const COMPACT_THRESHOLD = 4_096
+const SLAB_SIZE = 16_384
+const MAX_SLAB_ITEM = 4_096
 
 const BYTE_CR = 0x0d // '\r'
 const BYTE_LF = 0x0a // '\n'
@@ -40,19 +43,7 @@ const BYTE_TILDE = 0x7e // '~'
 const BYTE_PIPE = 0x7c // '|'
 const BYTE_GT = 0x3e // '>'
 
-function copyOwnedBytes(
-  buf: Uint8Array,
-  start: number,
-  end: number,
-): Uint8Array {
-  const len = end - start
-  if (len <= 0) {
-    return new Uint8Array(0)
-  }
-  const out = new Uint8Array(len)
-  out.set(buf.subarray(start, end))
-  return out
-}
+
 
 type DecoderFrame =
   | {
@@ -98,12 +89,11 @@ type StepResult =
     }
 
 function findLineFeed(buf: Uint8Array, start: number, end: number): number {
-  for (let i = start; i < end; i += 1) {
-    if (buf[i] === BYTE_LF) {
-      return i
-    }
+  if (start >= end) {
+    return -1
   }
-  return -1
+  const idx = U8x16.findByte(buf, BYTE_LF, start)
+  return idx < 0 || idx >= end ? -1 : idx
 }
 
 function isDigit(b: number): boolean {
@@ -124,10 +114,14 @@ export class RespDecoder {
   private buf: Uint8Array = new Uint8Array(0)
   private readPos = 0
   private writePos = 0
+  private readonly emptyBytes: Uint8Array = new Uint8Array(0)
+  private slab: Uint8Array = new Uint8Array(0)
+  private slabOffset = 0
   private readonly textDec: Utf8Decoder = new TextDecoder('utf-8')
   private readonly maxNestingDepth: number
   private readonly maxBulkBytes: number
   private readonly maxCollectionLen: number
+  private readonly returnBuffers: boolean
   private readonly stack: DecoderFrame[] = []
   private pendingBulk: PendingBulk = { kind: 'none' }
   private pendingAttrs: readonly RespMapEntry[] | null = null
@@ -137,6 +131,7 @@ export class RespDecoder {
     this.maxNestingDepth = limits?.maxNestingDepth ?? DEFAULT_MAX_NESTING_DEPTH
     this.maxBulkBytes = limits?.maxBulkBytes ?? DEFAULT_MAX_BULK_BYTES
     this.maxCollectionLen = limits?.maxCollectionLen ?? DEFAULT_MAX_COLLECTION_LEN
+    this.returnBuffers = limits?.returnBuffers ?? true
   }
 
   get bufferByteLength(): number {
@@ -147,10 +142,36 @@ export class RespDecoder {
     this.buf = new Uint8Array(0)
     this.readPos = 0
     this.writePos = 0
+    this.slab = new Uint8Array(0)
+    this.slabOffset = 0
     this.stack.length = 0
     this.pendingBulk = { kind: 'none' }
     this.pendingAttrs = null
     this.corrupted = false
+  }
+
+  private copyOwnedBytes(
+    buf: Uint8Array,
+    start: number,
+    end: number,
+  ): Uint8Array {
+    const len = end - start
+    if (len <= 0) {
+      return this.emptyBytes
+    }
+    if (len <= MAX_SLAB_ITEM) {
+      if (this.slab.byteLength - this.slabOffset < len) {
+        this.slab = new Uint8Array(SLAB_SIZE)
+        this.slabOffset = 0
+      }
+      const out = this.slab.subarray(this.slabOffset, this.slabOffset + len)
+      out.set(buf.subarray(start, end))
+      this.slabOffset += len
+      return out
+    }
+    const out = new Uint8Array(len)
+    out.set(buf.subarray(start, end))
+    return out
   }
 
   decodeAll(chunk: Uint8Array): RespReply[] {
@@ -330,7 +351,17 @@ export class RespDecoder {
 
       switch (pending.kind) {
         case 'bulk': {
-          const bytes = copyOwnedBytes(buf, pos, pos + pending.length)
+          if (!this.returnBuffers) {
+            const value = this.textDec.decode(
+              buf.subarray(pos, pos + pending.length),
+            )
+            return {
+              kind: 'progress',
+              nextPos,
+              reply: this.deliverValue({ kind: 'simple', value }),
+            }
+          }
+          const bytes = this.copyOwnedBytes(buf, pos, pos + pending.length)
           return {
             kind: 'progress',
             nextPos,
@@ -368,7 +399,7 @@ export class RespDecoder {
             )
           }
           const format = String.fromCharCode(b0, b1, b2)
-          const bytes = copyOwnedBytes(buf, pos + 4, pos + pending.length)
+          const bytes = this.copyOwnedBytes(buf, pos + 4, pos + pending.length)
           return {
             kind: 'progress',
             nextPos,

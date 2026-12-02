@@ -36,4 +36,5 @@ export interface RespDecoderLimits {
   readonly maxNestingDepth?: number
   readonly maxBulkBytes?: number
   readonly maxCollectionLen?: number
+  readonly returnBuffers?: boolean
 }
