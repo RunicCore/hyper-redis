@@ -242,10 +242,10 @@ describe('#simd U8x16.findByte & RespDecoder zero-copy / pooled bulk reads', () 
       const buf = new Uint8Array(len)
       buf.fill(0x41)
       buf[len - 1] = 0x0a
-      assert.equal(U8x16.findByte(buf, 0x0a, 0), len - 1)
-      assert.equal(U8x16.findByte(buf, 0x0a, len - 1), len - 1)
-      assert.equal(U8x16.findByte(buf, 0x0a, len), -1)
-      assert.equal(U8x16.findByte(buf, 0x0d, 0), -1)
+      assert.equal(U8x16.findByte(buf, 0, 0x0a), len - 1)
+      assert.equal(U8x16.findByte(buf, len - 1, 0x0a), len - 1)
+      assert.equal(U8x16.findByte(buf, len, 0x0a), -1)
+      assert.equal(U8x16.findByte(buf, 0, 0x0d), -1)
     }
 
     // Build RESP payload spanning 1-byte, 15/16/17-byte lines, and an 18 KiB bulk string
