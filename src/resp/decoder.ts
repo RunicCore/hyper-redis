@@ -92,7 +92,7 @@ function findLineFeed(buf: Uint8Array, start: number, end: number): number {
   if (start >= end) {
     return -1
   }
-  const idx = U8x16.findByte(buf, BYTE_LF, start)
+  const idx = start >= buf.length ? -1 : U8x16.findByte(buf, start, BYTE_LF)
   return idx < 0 || idx >= end ? -1 : idx
 }
 
