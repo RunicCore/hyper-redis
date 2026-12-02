@@ -194,11 +194,12 @@ export function parseClusterShards(
   reply: RespValue,
   useTls: boolean,
   natMap: NatMap | undefined,
+  textDec?: Utf8Decoder,
 ): readonly ClusterShardInfo[] {
   if (reply.kind !== 'array') {
     return []
   }
-  const dec = new TextDecoder('utf-8')
+  const dec = textDec ?? new TextDecoder('utf-8')
   const shards: ClusterShardInfo[] = []
 
   for (let i = 0; i < reply.items.length; i += 1) {
@@ -333,11 +334,12 @@ interface MutableShardAcc {
 export function parseClusterSlots(
   reply: RespValue,
   natMap: NatMap | undefined,
+  textDec?: Utf8Decoder,
 ): readonly ClusterShardInfo[] {
   if (reply.kind !== 'array') {
     return []
   }
-  const dec = new TextDecoder('utf-8')
+  const dec = textDec ?? new TextDecoder('utf-8')
   const byMaster = new Map<string, MutableShardAcc>()
   const order: string[] = []
 

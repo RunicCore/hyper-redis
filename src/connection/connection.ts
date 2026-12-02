@@ -576,10 +576,12 @@ export class RedisConnection implements CommandTransport {
   }
 
   private async doOpenAndHandshake(signal?: AbortSignal): Promise<void> {
-    const connector = this.hooks.connector ?? connectTransport
     let connected: ConnectedSocket
     try {
-      connected = await connector(this.cfg, signal)
+      connected =
+        this.hooks.connector !== undefined
+          ? await this.hooks.connector(this.cfg, signal)
+          : await connectTransport(this.cfg, signal, this.textDec)
     } catch (err) {
       if (!this.closing && this.state.kind === 'connecting') {
         this.setState({ kind: 'idle' })

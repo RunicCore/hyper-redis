@@ -23,7 +23,19 @@ await client.connect()
 await client.set('k', 'v', { ttl: { kind: 'ex', value: 30 } })
 const v = await client.get('k')
 await client.close()
+
+// Or automatic scope-based cleanup via [Symbol.asyncDispose]():
+{
+  await using scoped = createClient({ url: 'redis://127.0.0.1:6379/0' })
+  await scoped.connect()
+  await scoped.ping()
+}
 ```
+
+### Low-Level Codec (`RespDecoder` & `RespEncoder`)
+
+- **`RespDecoder(limits?)`**: Uses `#simd` (`U8x16.findByte`) for CRLF line scanning, pooled slab copies for owned `Uint8Array` bulk replies (`returnBuffers: true`, default), and zero-copy UTF-8 bulk string decoding (`{ kind: 'simple', value }`) when `returnBuffers: false`.
+- **`RespEncoder`**: Encodes commands (`encodeCommand`) and pipelines (`encodeBatch`) into a reusable internal scratch buffer via `TextEncoder.encodeInto`, eliminating per-argument buffer allocations.
 
 | Member | Signature | Description |
 | --- | --- | --- |

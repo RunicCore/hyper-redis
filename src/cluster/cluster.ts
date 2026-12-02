@@ -70,6 +70,7 @@ import type {
   RespArg,
   RespReply,
   RespValue,
+  Utf8Decoder,
   Utf8Encoder,
 } from '../resp/index.ts'
 import {
@@ -165,6 +166,7 @@ function isRetryableClusterPrefix(prefix: string): boolean {
 export class ClusterPipeline {
   private readonly cluster: RedisCluster
   private readonly textEnc: Utf8Encoder = new TextEncoder()
+  private readonly slotScratch: Uint8Array = new Uint8Array(256)
   private readonly specs: CommandSpec<unknown>[] = []
 
   constructor(cluster: RedisCluster) {
@@ -305,7 +307,11 @@ export class ClusterPipeline {
       if (spec === undefined) {
         continue
       }
-      const slotRes = extractCommandSlot(spec.keys, this.textEnc)
+      const slotRes = extractCommandSlot(
+        spec.keys,
+        this.textEnc,
+        this.slotScratch,
+      )
       if (slotRes.kind === 'cross-slot') {
         results[i] = {
           kind: 'err',
@@ -432,6 +438,7 @@ export class ClusterPipeline {
 export class ClusterMulti {
   private readonly cluster: RedisCluster
   private readonly textEnc: Utf8Encoder = new TextEncoder()
+  private readonly slotScratch: Uint8Array = new Uint8Array(256)
   private readonly specs: CommandSpec<unknown>[] = []
   private boundSlot: number | undefined = undefined
 
@@ -454,7 +461,11 @@ export class ClusterMulti {
         `Blocking command ${spec.name} cannot be queued in cluster MULTI/EXEC`,
       )
     }
-    const slotRes = extractCommandSlot(spec.keys, this.textEnc)
+    const slotRes = extractCommandSlot(
+      spec.keys,
+      this.textEnc,
+      this.slotScratch,
+    )
     if (slotRes.kind === 'cross-slot') {
       throw new RedisClusterError(
         ERR_CROSSSLOT_LOCAL,
@@ -584,6 +595,7 @@ export class ClusterMulti {
 export class ClusterShardedSubscriber {
   private readonly cluster: RedisCluster
   private readonly textEnc: Utf8Encoder = new TextEncoder()
+  private readonly slotScratch: Uint8Array = new Uint8Array(256)
   private readonly subs: Map<string, RedisSubscriber> = new Map<
     string,
     RedisSubscriber
@@ -794,7 +806,7 @@ export class ClusterShardedSubscriber {
   }
 
   private async subscribeSingleChannel(channel: string): Promise<void> {
-    const slot = keySlot(channel, this.textEnc)
+    const slot = keySlot(channel, this.textEnc, this.slotScratch)
     const maxAttempts = this.cluster.maxRedirectionLimit
 
     for (let attempt = 0; attempt <= maxAttempts; attempt += 1) {
@@ -907,6 +919,8 @@ export class RedisCluster extends RedisCommandsBase {
   private readonly retryDelayMs: number
   private readonly useTls: boolean
   private readonly textEnc: Utf8Encoder = new TextEncoder()
+  private readonly textDec: Utf8Decoder = new TextDecoder('utf-8')
+  private readonly slotScratch: Uint8Array = new Uint8Array(256)
 
   private readonly slots: Uint16Array = new Uint16Array(CLUSTER_SLOTS)
   private shardList: ClusterShardInfo[] = []
@@ -1553,7 +1567,11 @@ export class RedisCluster extends RedisCommandsBase {
       )
     }
 
-    const slotRes = extractCommandSlot(spec.keys, this.textEnc)
+    const slotRes = extractCommandSlot(
+      spec.keys,
+      this.textEnc,
+      this.slotScratch,
+    )
     if (slotRes.kind === 'cross-slot') {
       throw new RedisClusterError(
         ERR_CROSSSLOT_LOCAL,
@@ -1851,11 +1869,20 @@ export class RedisCluster extends RedisCommandsBase {
           if (isUnknownClusterShardsError(shardsReply)) {
             const slotsReply = await probe.raw('CLUSTER', 'SLOTS')
             if (slotsReply.kind !== 'error') {
-              shards = parseClusterSlots(slotsReply, this.cfg.natMap)
+              shards = parseClusterSlots(
+                slotsReply,
+                this.cfg.natMap,
+                this.textDec,
+              )
             }
           }
         } else {
-          shards = parseClusterShards(shardsReply, this.useTls, this.cfg.natMap)
+          shards = parseClusterShards(
+            shardsReply,
+            this.useTls,
+            this.cfg.natMap,
+            this.textDec,
+          )
         }
 
         if (shards.length > 0) {

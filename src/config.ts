@@ -3,6 +3,7 @@ import {
   RedisConnectionError,
   assertNever,
 } from './errors.ts'
+import type { Utf8Decoder, Utf8Encoder } from './resp/index.ts'
 
 export interface RedisTlsOptions {
   readonly ca?: string | Uint8Array | readonly (string | Uint8Array)[]
@@ -128,7 +129,35 @@ function hexValue(ch: number): number {
   return -1
 }
 
-function percentDecode(input: string, label: string): string {
+interface UrlCodec {
+  enc: Utf8Encoder | undefined
+  dec: Utf8Decoder | undefined
+  scratch: Uint8Array | undefined
+}
+
+function encodeSegmentIntoBytes(
+  segment: string,
+  codec: UrlCodec,
+  out: number[],
+): void {
+  if (codec.enc === undefined) {
+    codec.enc = new TextEncoder()
+  }
+  const maxBytes = segment.length * 3
+  if (codec.scratch === undefined || codec.scratch.byteLength < maxBytes) {
+    codec.scratch = new Uint8Array(maxBytes < 128 ? 128 : maxBytes)
+  }
+  const encoded = codec.enc.encodeInto(segment, codec.scratch)
+  const written = encoded.written ?? 0
+  for (let j = 0; j < written; j += 1) {
+    const b = codec.scratch[j]
+    if (b !== undefined) {
+      out.push(b)
+    }
+  }
+}
+
+function percentDecode(input: string, label: string, codec: UrlCodec): string {
   const len = input.length
   let hasPercent = false
   for (let i = 0; i < len; i += 1) {
@@ -141,20 +170,13 @@ function percentDecode(input: string, label: string): string {
     return input
   }
 
-  const encoder = new TextEncoder()
   const bytes: number[] = []
   let runStart = 0
   let i = 0
   while (i < len) {
     if (input.charCodeAt(i) === 0x25) {
       if (i > runStart) {
-        const chunk = encoder.encode(input.slice(runStart, i))
-        for (let j = 0; j < chunk.byteLength; j += 1) {
-          const b = chunk[j]
-          if (b !== undefined) {
-            bytes.push(b)
-          }
-        }
+        encodeSegmentIntoBytes(input.slice(runStart, i), codec, bytes)
       }
       if (i + 2 >= len) {
         throw invalidConfig(`Invalid percent-encoding in ${label}`)
@@ -172,13 +194,7 @@ function percentDecode(input: string, label: string): string {
     }
   }
   if (runStart < len) {
-    const chunk = encoder.encode(input.slice(runStart))
-    for (let j = 0; j < chunk.byteLength; j += 1) {
-      const b = chunk[j]
-      if (b !== undefined) {
-        bytes.push(b)
-      }
-    }
+    encodeSegmentIntoBytes(input.slice(runStart), codec, bytes)
   }
 
   const out = new Uint8Array(bytes.length)
@@ -188,8 +204,11 @@ function percentDecode(input: string, label: string): string {
       out[k] = b
     }
   }
+  if (codec.dec === undefined) {
+    codec.dec = new TextDecoder('utf-8', { fatal: true })
+  }
   try {
-    return new TextDecoder('utf-8', { fatal: true }).decode(out)
+    return codec.dec.decode(out)
   } catch (err) {
     throw new RedisConnectionError(
       ERR_INVALID_CONFIG,
@@ -226,7 +245,10 @@ function parseStrictPort(raw: string): number {
   return port
 }
 
-function parseUserinfo(userinfo: string): {
+function parseUserinfo(
+  userinfo: string,
+  codec: UrlCodec,
+): {
   readonly username: string | undefined
   readonly password: string | undefined
 } {
@@ -238,7 +260,7 @@ function parseUserinfo(userinfo: string): {
     }
   }
   if (colonIdx === -1) {
-    const decoded = percentDecode(userinfo, 'username')
+    const decoded = percentDecode(userinfo, 'username', codec)
     return {
       username: decoded.length > 0 ? decoded : undefined,
       password: undefined,
@@ -247,8 +269,8 @@ function parseUserinfo(userinfo: string): {
   const rawUser = userinfo.slice(0, colonIdx)
   const rawPass = userinfo.slice(colonIdx + 1)
   const username =
-    rawUser.length > 0 ? percentDecode(rawUser, 'username') : undefined
-  const password = percentDecode(rawPass, 'password')
+    rawUser.length > 0 ? percentDecode(rawUser, 'username', codec) : undefined
+  const password = percentDecode(rawPass, 'password', codec)
   return { username, password }
 }
 
@@ -335,6 +357,12 @@ export function parseRedisUrl(rawUrl: string): ParsedRedisUrl {
   const beforeQuery = queryIdx === -1 ? rest : rest.slice(0, queryIdx)
   const queryStr = queryIdx === -1 ? '' : rest.slice(queryIdx + 1)
 
+  const codec: UrlCodec = {
+    enc: undefined,
+    dec: undefined,
+    scratch: undefined,
+  }
+
   let endpoint: RedisEndpoint
   let username: string | undefined
   let password: string | undefined
@@ -355,13 +383,13 @@ export function parseRedisUrl(rawUrl: string): ParsedRedisUrl {
         }
       }
       if (atIdx !== -1) {
-        const parsedUser = parseUserinfo(beforeQuery.slice(0, atIdx))
+        const parsedUser = parseUserinfo(beforeQuery.slice(0, atIdx), codec)
         username = parsedUser.username
         password = parsedUser.password
         rawPath = beforeQuery.slice(atIdx + 1)
       }
     }
-    const decodedPath = percentDecode(rawPath, 'unix socket path')
+    const decodedPath = percentDecode(rawPath, 'unix socket path', codec)
     if (decodedPath.length === 0) {
       throw invalidConfig('Empty Unix socket path in redis+unix:// URL')
     }
@@ -387,7 +415,7 @@ export function parseRedisUrl(rawUrl: string): ParsedRedisUrl {
     }
     let hostPort: string
     if (atIdx !== -1) {
-      const parsedUser = parseUserinfo(authority.slice(0, atIdx))
+      const parsedUser = parseUserinfo(authority.slice(0, atIdx), codec)
       username = parsedUser.username
       password = parsedUser.password
       hostPort = authority.slice(atIdx + 1)
@@ -435,11 +463,16 @@ export function parseRedisUrl(rawUrl: string): ParsedRedisUrl {
         const key = percentDecode(
           eqIdx === -1 ? segment : segment.slice(0, eqIdx),
           'query key',
+          codec,
         )
         const val =
           eqIdx === -1
             ? ''
-            : percentDecode(segment.slice(eqIdx + 1), `query param "${key}"`)
+            : percentDecode(
+                segment.slice(eqIdx + 1),
+                `query param "${key}"`,
+                codec,
+              )
 
         switch (key) {
           case 'db':

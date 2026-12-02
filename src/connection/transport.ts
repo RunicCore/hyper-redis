@@ -17,6 +17,7 @@ import {
   RedisTimeoutError,
   assertNever,
 } from '../errors.ts'
+import type { Utf8Decoder } from '../resp/index.ts'
 
 export interface ConnectedSocket {
   readonly socket: Socket
@@ -29,17 +30,34 @@ export type TransportConnector = (
   signal?: AbortSignal,
 ) => Promise<ConnectedSocket>
 
-function normalizePem(value: string | Uint8Array | undefined): string | undefined {
+interface DecoderCache {
+  dec: Utf8Decoder | undefined
+}
+
+function decodeUtf8(bytes: Uint8Array, cache: DecoderCache): string {
+  if (cache.dec === undefined) {
+    cache.dec = new TextDecoder('utf-8')
+  }
+  return cache.dec.decode(bytes)
+}
+
+function normalizePem(
+  value: string | Uint8Array | undefined,
+  cache: DecoderCache,
+): string | undefined {
   if (value === undefined) {
     return undefined
   }
   if (typeof value === 'string') {
     return value
   }
-  return new TextDecoder('utf-8').decode(value)
+  return decodeUtf8(value, cache)
 }
 
-function normalizeCa(ca: RedisTlsOptions['ca']): string | undefined {
+function normalizeCa(
+  ca: RedisTlsOptions['ca'],
+  cache: DecoderCache,
+): string | undefined {
   if (ca === undefined) {
     return undefined
   }
@@ -47,16 +65,15 @@ function normalizeCa(ca: RedisTlsOptions['ca']): string | undefined {
     return ca
   }
   if (ca instanceof Uint8Array) {
-    return new TextDecoder('utf-8').decode(ca)
+    return decodeUtf8(ca, cache)
   }
-  const dec = new TextDecoder('utf-8')
   const parts: string[] = []
   for (let i = 0; i < ca.length; i += 1) {
     const item = ca[i]
     if (item === undefined) {
       continue
     }
-    parts.push(typeof item === 'string' ? item : dec.decode(item))
+    parts.push(typeof item === 'string' ? item : decodeUtf8(item, cache))
   }
   return parts.join('\n')
 }
@@ -73,6 +90,7 @@ function destroyQuietly(socket: Socket): void {
 export function connectTransport(
   config: ResolvedRedisConfig,
   signal?: AbortSignal,
+  textDec?: Utf8Decoder,
 ): Promise<ConnectedSocket> {
   const endpointLabel = formatEndpoint(config.endpoint)
 
@@ -162,15 +180,16 @@ export function connectTransport(
         if (config.family !== undefined) {
           connectOpts.family = config.family
         }
-        const normalizedCa = normalizeCa(tlsOpts.ca)
+        const pemDec: DecoderCache = { dec: textDec }
+        const normalizedCa = normalizeCa(tlsOpts.ca, pemDec)
         if (normalizedCa !== undefined) {
           connectOpts.ca = normalizedCa
         }
-        const normalizedCert = normalizePem(tlsOpts.cert)
+        const normalizedCert = normalizePem(tlsOpts.cert, pemDec)
         if (normalizedCert !== undefined) {
           connectOpts.cert = normalizedCert
         }
-        const normalizedKey = normalizePem(tlsOpts.key)
+        const normalizedKey = normalizePem(tlsOpts.key, pemDec)
         if (normalizedKey !== undefined) {
           connectOpts.key = normalizedKey
         }

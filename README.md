@@ -6,7 +6,7 @@ A full-featured, strict TypeScript Redis and Valkey client for **Node.js 24+** a
 
 ## Highlights
 
-- **Streaming RESP2 / RESP3 codec:** Supports all 16 RESP2 and RESP3 wire types with bounded memory limits, idle buffer compaction/shrinking, attribute preservation, and strict framing-vs-decode error separation.
+- **Streaming SIMD-accelerated RESP2 / RESP3 codec:** Supports all 16 RESP2 and RESP3 wire types using `#simd` (`U8x16.findByte` via `@hyperts/simd` on HyperTS native, zero-dependency scalar fallback on Node 24), pooled/zero-copy bulk decoding (`returnBuffers: false`), reusable `TextEncoder.encodeInto` scratch buffers, bounded memory limits, and strict framing-vs-decode error separation.
 - **TCP, TLS/mTLS & Unix sockets:** Full `redis://`, `rediss://`, and `redis+unix://` URL parsing (including IPv6 brackets and percent-decoded credentials), mTLS client certificates, custom CA/SNI/verification hooks, and automatic `HELLO 3` negotiation with RESP2 fallback.
 - **Full typed command surface:** Strings, Bitmaps, Keys & Server, Hashes (`Map`), Lists, Sets (`Set`), Sorted Sets, Streams, Geo, HyperLogLog, Lua Scripts & Redis Functions, plus `raw()` / `rawWithAttrs()` escape hatches. Separate text and binary (`*Bytes`) methods avoid ambiguous mode flags.
 - **Microtask auto-pipelining & explicit batches:** Concurrent commands on `RedisClient` coalesce into corked socket writes automatically. Explicit `pipeline()` and atomic `multi()` return discriminated `PipelineResult` / `MultiResult` values.
@@ -80,7 +80,23 @@ const [a, b, count] = await Promise.all([
 await client.close()
 ```
 
-`RedisClient`, `DedicatedRedisClient`, `RedisSubscriber`, `RedisPool`, `RedisSentinelClient`, `RedisCluster`, and all realm handles also implement `[Symbol.asyncDispose]()` for `await using` blocks.
+All handles (`RedisClient`, `DedicatedRedisClient`, `RedisSubscriber`, `RedisPool`, `RedisSentinelClient`, `RedisCluster`, `RedisConnection`, and realm handles) implement idempotent `[Symbol.asyncDispose]()` for `await using` blocks:
+
+```ts
+import { createClient, RespDecoder, RespEncoder } from 'hyper-redis'
+
+{
+  await using client = createClient({ url: 'redis://127.0.0.1:6379/0' })
+  await client.connect()
+  await client.set('k', 'v')
+} // automatically drains and closes on scope exit
+
+// Low-level #simd RESP decoder (zero-copy UTF-8 bulk mode) & encodeInto encoder
+const encoder = new RespEncoder() // reuses internal scratch buffer via TextEncoder.encodeInto
+const wire = encoder.encodeCommand(['GET', 'k'])
+const decoder = new RespDecoder({ returnBuffers: false }) // #simd U8x16.findByte + zero-copy UTF-8
+const replies = decoder.decodeAll(wire)
+```
 
 ## Explicit Pipelines & Transactions
 
