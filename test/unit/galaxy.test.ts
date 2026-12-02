@@ -353,7 +353,7 @@ describe('RespEncoder (encodeInto) & CRC16 ASCII fast-path / UTF-8 parity', () =
         'café-🚀-日本語',
       ]
       for (let i = 0; i < expectedTexts.length; i += 1) {
-        const item = root.items[i]
+        const item: RespValue | undefined = root.items[i]
         assert.equal(item?.kind, 'bulk')
         if (item?.kind === 'bulk') {
           assert.equal(asText(item.bytes), expectedTexts[i])
