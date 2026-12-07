@@ -77,7 +77,6 @@ function decodeTagString(v: RespValue, dec: Utf8Decoder): string | undefined {
 export class RedisClient extends RedisCommandsBase {
   private readonly conn: RedisConnection
   private readonly connector: TransportConnector | undefined
-  private readonly textDec: Utf8Decoder = new TextDecoder('utf-8')
   private tracking: TrackingOptions | undefined = undefined
 
   constructor(
@@ -159,7 +158,15 @@ export class RedisClient extends RedisCommandsBase {
     args: readonly RespArg[],
     opts?: CommandCallOptions,
   ): Promise<T> {
-    return executeScript(this.conn, script, keys, args, opts)
+    return executeScript(
+      this.conn,
+      script,
+      keys,
+      args,
+      opts,
+      this.textDec,
+      this.textEnc,
+    )
   }
 
   pipeline(): RedisPipeline {

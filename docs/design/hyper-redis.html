@@ -654,7 +654,7 @@ const server = await serve({ port: 8080, realms: 4 }, async () =&gt; {
 // On server.close(), each realm calls [Symbol.asyncDispose]() on its handle cleanly.</code></pre>
 
 <h3>12.2 Dependency Injection (<code>hyper-redis/di</code>) <i>(Requires <code>@hyperts/di</code>)</i></h3>
-<p>Exports <code>REDIS_CLIENT</code> (<code>Symbol.for('hyper-redis:client')</code>), <code>REDIS_POOL</code> (<code>Symbol.for('hyper-redis:pool')</code>), <code>RedisModule.forRoot(config?)</code>, and <code>RedisModule.forPool(config?)</code> using <code>useFactory</code> + dedicated <code>ManagedRedisLifecycle</code> and <code>ManagedRedisPoolLifecycle</code> classes registered via <code>describeClass(..., { provides: [OnApplicationShutdown] })</code> — zero decorators and zero <code>bind&lt;T&gt;</code>, so it works identically under <code>cli.ts</code>, <code>hui</code>, and Node:</p>
+<p>Exports <code>REDIS_CLIENT</code> (<code>Symbol.for('hyper-redis:client')</code>), <code>REDIS_POOL</code> (<code>Symbol.for('hyper-redis:pool')</code>), <code>RedisModule.forRoot(config?)</code>, and <code>RedisModule.forPool(config?)</code> using <code>useFactory</code> + dedicated <code>ManagedRedisLifecycle</code> and <code>ManagedRedisPoolLifecycle</code> classes registered via <code>describeClass(..., { provides: [OnApplicationShutdown] })</code> — zero decorators and zero <code>bind&lt;T&gt;</code>, so it works identically under HyperTS native and Node.js:</p>
 <pre><code>import { Module, start } from '@hyperts/di'
 import { REDIS_CLIENT, REDIS_POOL, RedisModule } from 'hyper-redis/di'
 import type { RedisClient, RedisPool } from 'hyper-redis'

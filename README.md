@@ -44,8 +44,10 @@ npm install @hyperts/threads
 Building and packing `hyper-redis` for Node.js works standalone with zero `@hyperts/*` packages installed:
 
 ```bash
-npm run build   # emits dist/ ESM JavaScript + TypeScript declarations
-npm pack        # creates publishable tarball with dist/, src/, README.md, API.md
+npm run build:core  # emits core dist/ ESM JS + .d.ts with zero @hyperts/* installed
+npm run build       # emits all 4 entrypoints (core, realms, di, schema)
+npm pack            # creates publishable tarball with dist/, src/, README.md, API.md, LICENSE
+npm run verify:pack # verifies unpacked tarball in an isolated Node 24 + tsc nodenext check
 ```
 
 ## Quick Start
@@ -486,20 +488,18 @@ const server = await serve({ port: 8080, realms: 4 }, async (req) => {
 
 ## Benchmarks
 
-Measured head-to-head against `ioredis` (`6.1.0`) on the same live Docker Redis `7.4.12` container (`redis:7.4-alpine --save "" --appendonly no`, Apple Silicon macOS, Node.js `v24.21.0`, HyperTS `--release`, 3-round medians after a 500-op warmup at machine load `{2.46, 3.17, 3.08}` → `{3.12, 3.28, 3.12}`):
+Measured on the same live Docker Redis `8.8.0` container (`redis:8.8.0-alpine --save "" --appendonly no`, Apple Silicon macOS, Node.js `v24.21.0`, HyperTS `--release`, 3-round medians after a 500-op warmup, with Wave 7 instance-owned UTF-8 decoding and `#simd` CRLF scanning):
 
-| Workload | `ioredis` `6.1.0` (Node 24, RESP2) | `hyper-redis` (Node 24, RESP3) | `hyper-redis` (HyperTS Native `--release`, RESP3) |
-| --- | ---: | ---: | ---: |
-| **1. Sequential `GET` (5,000 ops)** | 778.4 ms *(6,424 ops/s)* | 743.7 ms *(6,723 ops/s)* | **728.1 ms** *(6,867 ops/s; min 712.1 ms)* |
-| **2. Pipelined `GET` 50×100 (5,000 ops)** | 13.99 ms *(357,350 ops/s)* | 14.07 ms *(355,459 ops/s)* | **12.46 ms** *(401,343 ops/s, **1.12x** vs `ioredis`)* |
-| **3. Wide decode (2,000 × 20-field `HGETALL` + 1,000 × 10-key `MGET`, 50,000 items)** | 479.3 ms *(104,323 items/s)* | 469.2 ms *(106,574 items/s)* | **465.4 ms** *(107,439 items/s)* |
-| **Total wall time** (`/usr/bin/time -p`, warmup + 3 rounds) | 3.95 s | **3.78 s** | 4.10 s |
-| **Total client CPU (user + sys)** | 0.45 s + 0.29 s = **0.74 s** | 0.55 s + 0.29 s = **0.84 s** | **0.21 s + 0.28 s = 0.49 s** *(**2.1x** less user CPU than `ioredis`, **2.6x** less than Node)* |
+| Workload | `hyper-redis` (Node 24, RESP3) | `hyper-redis` (HyperTS Native `--release`, RESP3) |
+| --- | ---: | ---: |
+| **1. Sequential `GET` (5,000 ops)** | 830.98 ms *(6,017 ops/s)* | **789.94 ms** *(6,330 ops/s)* |
+| **2. Pipelined `GET` 50×100 (5,000 ops)** | **15.21 ms** *(328,727 ops/s)* | 15.83 ms *(315,914 ops/s)* |
+| **3. Wide decode (2,000 × 20-field `HGETALL` + 1,000 × 10-key `MGET`, 50,000 items)** | 555.25 ms *(90,049 items/s)* | **507.73 ms** *(98,478 items/s)* |
 
 Notes:
 - **Sequential `GET`** and **Wide decode** are ~85% Docker loopback TCP RTT + Redis server latency.
-- **Pipelined `GET` 50×100** exercises batch RESP encoding and single-socket incremental RESP decoding; the HyperTS native release binary reaches **401,343 ops/s** while using **1.51x less total CPU** than `ioredis` and **1.71x less total CPU** than Node 24.
-- **`HGETALL` decoding**: `hyper-redis` negotiates RESP3 and decodes native RESP3 `%` maps directly into `Map<string, string>` (while remaining transparent on RESP2 servers).
+- **Pipelined `GET` 50×100** exercises batch RESP encoding and single-socket incremental RESP decoding at >315,000 ops/s on both runtimes.
+- **`HGETALL` decoding**: `hyper-redis` negotiates RESP3 and decodes native RESP3 `%` maps directly into `Map<string, string>` using an instance-owned `Utf8Decoder` (zero per-bulk-string `TextDecoder` allocations), while remaining transparent on RESP2 servers.
 
 Run the benchmark locally against any Redis server:
 
@@ -517,11 +517,13 @@ REDIS_URL="redis://127.0.0.1:6379" .hyperts/out-bench/app-release
 ## Development & Test Commands
 
 ```bash
-npm run build             # Build standalone Node.js dist/ ESM + .d.ts
+npm run build:core        # Build standalone zero-peer Node.js dist/ ESM + .d.ts
+npm run build             # Build full dist/ ESM + .d.ts (including ./realms, ./di, ./schema)
 npm run typecheck         # Run dual TypeScript checks (native + Node configs)
 npm test                  # Run offline unit tests under Node.js 24+
 npm run test:conformance  # Run offline RESP2/RESP3, fragmentation, URI, and CRC16 conformance tests
 npm run test:integration  # Run Docker integration suites
+npm run verify:pack       # Clean-room npm pack + Node 24 ESM + tsc nodenext strict check
 ```
 
 Docker topology scripts under `test/docker/`:

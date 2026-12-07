@@ -10,7 +10,7 @@
 - **Pay only for what you reach:** Core (`src/index.ts` and everything it imports) imports zero symbols from optional peer packages. Optional integrations live strictly under `./realms`, `./di`, and `./schema` as optional `peerDependencies`.
 - **No ad-hoc regexes for structured syntax:** Redis URIs, RESP2/RESP3 framing, cluster slot tags, and error prefixes use character-by-character scanners.
 - **Day-1 hot path:** Zero-copy in-place scalar/string RESP decoding (slice only for owned binary `Uint8Array` values returned to callers), synchronous reply dispatch inside `onSocketData` (zero per-reply Promises on buffered chunks), strict framing-vs-decode error separation, `closing`/`closePromise` race guard, and `AbortSignal` racing with `{ once: true }` cleanup.
-- **Host imports:** Import host capabilities only via package `#` subpaths (`#net`, `#tls`, `#crypto`, `#url`, `#buffer`, `#simd`), never directly from `node:*` in shared core files.
+- **Host imports:** Import host capabilities only via package `#` subpaths (`#net`, `#tls`, `#crypto`, `#simd`), never directly from `node:*` in shared core files.
 
 ## Commands
 

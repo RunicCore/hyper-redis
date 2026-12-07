@@ -1,3 +1,4 @@
+import { ERR_INVALID_CONFIG, RedisConnectionError } from '../errors.ts'
 import type { RespArg, RespValue } from '../resp/index.ts'
 import {
   decodeBMPopResult,
@@ -56,6 +57,7 @@ import type {
   KeySpec,
   KeyValuePair,
   KeyedScoredMember,
+  LPosOptions,
   ListDirection,
   PairScanResult,
   RedisKey,
@@ -99,6 +101,15 @@ function multiKeys(keys: readonly RedisKey[]): KeySpec {
     return { kind: 'none' }
   }
   return { kind: 'multi', keys }
+}
+
+function requireNonEmptyKeys(cmd: string, keys: readonly RedisKey[]): void {
+  if (keys.length === 0) {
+    throw new RedisConnectionError(
+      ERR_INVALID_CONFIG,
+      `${cmd} requires at least one key`,
+    )
+  }
 }
 
 function appendSetOptions(args: RespArg[], opts?: SetOptions): void {
@@ -292,6 +303,7 @@ export function setGetSpec(
 export function mGetSpec(
   keys: readonly RedisKey[],
 ): CommandSpec<readonly (string | null)[]> {
+  requireNonEmptyKeys('MGET', keys)
   return {
     name: 'MGET',
     args: ['MGET', ...keys],
@@ -305,6 +317,7 @@ export function mGetSpec(
 export function mGetBytesSpec(
   keys: readonly RedisKey[],
 ): CommandSpec<readonly (Uint8Array | null)[]> {
+  requireNonEmptyKeys('MGET', keys)
   return {
     name: 'MGET',
     args: ['MGET', ...keys],
@@ -656,6 +669,7 @@ export function bitFieldSpec(
 // ============================================================================
 
 export function delSpec(keys: readonly RedisKey[]): CommandSpec<number> {
+  requireNonEmptyKeys('DEL', keys)
   return {
     name: 'DEL',
     args: ['DEL', ...keys],
@@ -667,6 +681,7 @@ export function delSpec(keys: readonly RedisKey[]): CommandSpec<number> {
 }
 
 export function unlinkSpec(keys: readonly RedisKey[]): CommandSpec<number> {
+  requireNonEmptyKeys('UNLINK', keys)
   return {
     name: 'UNLINK',
     args: ['UNLINK', ...keys],
@@ -678,6 +693,7 @@ export function unlinkSpec(keys: readonly RedisKey[]): CommandSpec<number> {
 }
 
 export function existsSpec(keys: readonly RedisKey[]): CommandSpec<number> {
+  requireNonEmptyKeys('EXISTS', keys)
   return {
     name: 'EXISTS',
     args: ['EXISTS', ...keys],
@@ -1580,7 +1596,7 @@ export function lTrimSpec(
 export function lPosSpec(
   key: RedisKey,
   element: RespArg,
-  opts?: { readonly rank?: number; readonly maxLen?: number },
+  opts?: Omit<LPosOptions, 'count'>,
 ): CommandSpec<number | null> {
   const args: RespArg[] = ['LPOS', key, element]
   if (opts?.rank !== undefined) {
@@ -1596,6 +1612,29 @@ export function lPosSpec(
     blocking: false,
     keys: singleKey(key),
     decode: decodeNullableInt,
+  }
+}
+
+export function lPosCountSpec(
+  key: RedisKey,
+  element: RespArg,
+  opts?: LPosOptions,
+): CommandSpec<readonly number[]> {
+  const args: RespArg[] = ['LPOS', key, element]
+  if (opts?.rank !== undefined) {
+    args.push('RANK', opts.rank)
+  }
+  args.push('COUNT', opts?.count ?? 0)
+  if (opts?.maxLen !== undefined) {
+    args.push('MAXLEN', opts.maxLen)
+  }
+  return {
+    name: 'LPOS',
+    args,
+    access: 'read',
+    blocking: false,
+    keys: singleKey(key),
+    decode: decodeIntArray,
   }
 }
 

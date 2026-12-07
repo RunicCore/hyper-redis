@@ -1,26 +1,7 @@
 import { RedisClient } from '../client/client.ts'
 import {
   RedisCommandsBase,
-  decodeRaw,
   decodeReplyForSpec,
-  delSpec,
-  expireSpec,
-  getBytesSpec,
-  getSpec,
-  hGetAllSpec,
-  hGetSpec,
-  hSetSpec,
-  incrBySpec,
-  incrSpec,
-  lPushSpec,
-  lRangeSpec,
-  pingSpec,
-  rPushSpec,
-  sAddSpec,
-  sMembersSpec,
-  setSpec,
-  zAddSpec,
-  zRangeSpec,
   type CommandAccess,
   type CommandCallOptions,
   type CommandSpec,
@@ -28,10 +9,6 @@ import {
   type PipelineResult,
   type RedisKey,
   type RedisScript,
-  type ScoredMember,
-  type SetOptions,
-  type ZAddOptions,
-  type ZRangeOptions,
 } from '../commands/index.ts'
 import type { RedisConfig, RedisTlsOptions } from '../config.ts'
 import { RingQueue, type TransportConnector } from '../connection/index.ts'
@@ -61,6 +38,7 @@ import {
   type HostPort,
   type NatMap,
 } from '../nat.ts'
+import { CommandBatchBase } from '../pipeline/builder-base.ts'
 import {
   RedisSubscriber,
   type PubSubMessage,
@@ -163,13 +141,15 @@ function isRetryableClusterPrefix(prefix: string): boolean {
   )
 }
 
-export class ClusterPipeline {
+export class ClusterPipeline extends CommandBatchBase {
   private readonly cluster: RedisCluster
+  private readonly textDec: Utf8Decoder = new TextDecoder('utf-8')
   private readonly textEnc: Utf8Encoder = new TextEncoder()
   private readonly slotScratch: Uint8Array = new Uint8Array(256)
   private readonly specs: CommandSpec<unknown>[] = []
 
   constructor(cluster: RedisCluster) {
+    super()
     this.cluster = cluster
   }
 
@@ -177,7 +157,7 @@ export class ClusterPipeline {
     return this.specs.length
   }
 
-  add<T>(spec: CommandSpec<T>): this {
+  override add<T>(spec: CommandSpec<T>): this {
     if (spec.blocking) {
       throw new RedisConnectionError(
         ERR_BLOCKING_ON_MULTIPLEXED,
@@ -186,107 +166,6 @@ export class ClusterPipeline {
     }
     this.specs.push(spec)
     return this
-  }
-
-  get(key: RedisKey): this {
-    return this.add(getSpec(key))
-  }
-
-  getBytes(key: RedisKey): this {
-    return this.add(getBytesSpec(key))
-  }
-
-  set(key: RedisKey, value: RespArg, opts?: SetOptions): this {
-    return this.add(setSpec(key, value, opts))
-  }
-
-  del(keys: readonly RedisKey[]): this {
-    return this.add(delSpec(keys))
-  }
-
-  incr(key: RedisKey): this {
-    return this.add(incrSpec(key))
-  }
-
-  incrBy(key: RedisKey, increment: number): this {
-    return this.add(incrBySpec(key, increment))
-  }
-
-  expire(
-    key: RedisKey,
-    seconds: number,
-    condition?: 'nx' | 'xx' | 'gt' | 'lt',
-  ): this {
-    return this.add(expireSpec(key, seconds, condition))
-  }
-
-  hGet(key: RedisKey, field: RedisKey): this {
-    return this.add(hGetSpec(key, field))
-  }
-
-  hSet(
-    key: RedisKey,
-    entries:
-      | ReadonlyMap<RedisKey, RespArg>
-      | readonly (readonly [RedisKey, RespArg])[],
-  ): this {
-    return this.add(hSetSpec(key, entries))
-  }
-
-  hGetAll(key: RedisKey): this {
-    return this.add(hGetAllSpec(key))
-  }
-
-  lPush(key: RedisKey, values: readonly RespArg[]): this {
-    return this.add(lPushSpec(key, values))
-  }
-
-  rPush(key: RedisKey, values: readonly RespArg[]): this {
-    return this.add(rPushSpec(key, values))
-  }
-
-  lRange(key: RedisKey, start: number, stop: number): this {
-    return this.add(lRangeSpec(key, start, stop))
-  }
-
-  sAdd(key: RedisKey, members: readonly RespArg[]): this {
-    return this.add(sAddSpec(key, members))
-  }
-
-  sMembers(key: RedisKey): this {
-    return this.add(sMembersSpec(key))
-  }
-
-  zAdd(
-    key: RedisKey,
-    members: readonly ScoredMember[],
-    opts?: ZAddOptions,
-  ): this {
-    return this.add(zAddSpec(key, members, opts))
-  }
-
-  zRange(
-    key: RedisKey,
-    start: number | string,
-    stop: number | string,
-    opts?: ZRangeOptions,
-  ): this {
-    return this.add(zRangeSpec(key, start, stop, opts))
-  }
-
-  ping(message?: string): this {
-    return this.add(pingSpec(message))
-  }
-
-  raw(name: string, ...args: RespArg[]): this {
-    return this.add({
-      name,
-      args: [name, ...args],
-      access: 'write',
-      blocking: false,
-      keys: { kind: 'none' },
-      decode: decodeRaw,
-    })
   }
 
   async exec(
@@ -394,7 +273,12 @@ export class ClusterPipeline {
           }
 
           try {
-            const value = decodeReplyForSpec(item.spec, reply.value)
+            const value = decodeReplyForSpec(
+              item.spec,
+              reply.value,
+              this.textDec,
+              this.textEnc,
+            )
             results[item.index] = { kind: 'ok', value }
           } catch (err: unknown) {
             if (err instanceof RedisError) {
@@ -435,7 +319,7 @@ export class ClusterPipeline {
   }
 }
 
-export class ClusterMulti {
+export class ClusterMulti extends CommandBatchBase {
   private readonly cluster: RedisCluster
   private readonly textEnc: Utf8Encoder = new TextEncoder()
   private readonly slotScratch: Uint8Array = new Uint8Array(256)
@@ -443,6 +327,7 @@ export class ClusterMulti {
   private boundSlot: number | undefined = undefined
 
   constructor(cluster: RedisCluster) {
+    super()
     this.cluster = cluster
   }
 
@@ -454,7 +339,7 @@ export class ClusterMulti {
     return this.boundSlot
   }
 
-  add<T>(spec: CommandSpec<T>): this {
+  override add<T>(spec: CommandSpec<T>): this {
     if (spec.blocking) {
       throw new RedisConnectionError(
         ERR_BLOCKING_ON_MULTIPLEXED,
@@ -484,107 +369,6 @@ export class ClusterMulti {
     }
     this.specs.push(spec)
     return this
-  }
-
-  get(key: RedisKey): this {
-    return this.add(getSpec(key))
-  }
-
-  getBytes(key: RedisKey): this {
-    return this.add(getBytesSpec(key))
-  }
-
-  set(key: RedisKey, value: RespArg, opts?: SetOptions): this {
-    return this.add(setSpec(key, value, opts))
-  }
-
-  del(keys: readonly RedisKey[]): this {
-    return this.add(delSpec(keys))
-  }
-
-  incr(key: RedisKey): this {
-    return this.add(incrSpec(key))
-  }
-
-  incrBy(key: RedisKey, increment: number): this {
-    return this.add(incrBySpec(key, increment))
-  }
-
-  expire(
-    key: RedisKey,
-    seconds: number,
-    condition?: 'nx' | 'xx' | 'gt' | 'lt',
-  ): this {
-    return this.add(expireSpec(key, seconds, condition))
-  }
-
-  hGet(key: RedisKey, field: RedisKey): this {
-    return this.add(hGetSpec(key, field))
-  }
-
-  hSet(
-    key: RedisKey,
-    entries:
-      | ReadonlyMap<RedisKey, RespArg>
-      | readonly (readonly [RedisKey, RespArg])[],
-  ): this {
-    return this.add(hSetSpec(key, entries))
-  }
-
-  hGetAll(key: RedisKey): this {
-    return this.add(hGetAllSpec(key))
-  }
-
-  lPush(key: RedisKey, values: readonly RespArg[]): this {
-    return this.add(lPushSpec(key, values))
-  }
-
-  rPush(key: RedisKey, values: readonly RespArg[]): this {
-    return this.add(rPushSpec(key, values))
-  }
-
-  lRange(key: RedisKey, start: number, stop: number): this {
-    return this.add(lRangeSpec(key, start, stop))
-  }
-
-  sAdd(key: RedisKey, members: readonly RespArg[]): this {
-    return this.add(sAddSpec(key, members))
-  }
-
-  sMembers(key: RedisKey): this {
-    return this.add(sMembersSpec(key))
-  }
-
-  zAdd(
-    key: RedisKey,
-    members: readonly ScoredMember[],
-    opts?: ZAddOptions,
-  ): this {
-    return this.add(zAddSpec(key, members, opts))
-  }
-
-  zRange(
-    key: RedisKey,
-    start: number | string,
-    stop: number | string,
-    opts?: ZRangeOptions,
-  ): this {
-    return this.add(zRangeSpec(key, start, stop, opts))
-  }
-
-  ping(message?: string): this {
-    return this.add(pingSpec(message))
-  }
-
-  raw(name: string, ...args: RespArg[]): this {
-    return this.add({
-      name,
-      args: [name, ...args],
-      access: 'write',
-      blocking: false,
-      keys: { kind: 'none' },
-      decode: decodeRaw,
-    })
   }
 
   exec(opts?: CommandCallOptions): Promise<MultiResult> {
@@ -801,6 +585,27 @@ export class ClusterShardedSubscriber {
     return this.closePromise
   }
 
+  disconnect(): void {
+    this.closing = true
+    this.cluster.untrackShardedSubscriber(this)
+    this.subscribedChannels.clear()
+    this.channelToAddr.clear()
+    this.subUnsubs.forEach((unsub) => {
+      unsub()
+    })
+    this.subUnsubs.clear()
+    this.subs.forEach((sub) => {
+      sub.disconnect()
+    })
+    this.subs.clear()
+    this.closeHooks.forEach((hook) => {
+      hook()
+    })
+    if (this.closePromise === undefined) {
+      this.closePromise = Promise.resolve()
+    }
+  }
+
   async [Symbol.asyncDispose](): Promise<void> {
     await this.close()
   }
@@ -892,6 +697,7 @@ export class ClusterShardedSubscriber {
   }
 
   private async performClose(): Promise<void> {
+    this.cluster.untrackShardedSubscriber(this)
     this.subscribedChannels.clear()
     this.channelToAddr.clear()
     this.subUnsubs.forEach((unsub) => {
@@ -918,8 +724,6 @@ export class RedisCluster extends RedisCommandsBase {
   private readonly minRefreshIntervalMs: number
   private readonly retryDelayMs: number
   private readonly useTls: boolean
-  private readonly textEnc: Utf8Encoder = new TextEncoder()
-  private readonly textDec: Utf8Decoder = new TextDecoder('utf-8')
   private readonly slotScratch: Uint8Array = new Uint8Array(256)
 
   private readonly slots: Uint16Array = new Uint16Array(CLUSTER_SLOTS)
@@ -929,6 +733,8 @@ export class RedisCluster extends RedisCommandsBase {
     string,
     RedisClient
   >()
+  private readonly shardedSubscribers: Set<ClusterShardedSubscriber> =
+    new Set<ClusterShardedSubscriber>()
   private readonly nodeMap: Map<string, ClusterNodeInfo> = new Map<
     string,
     ClusterNodeInfo
@@ -1095,7 +901,14 @@ export class RedisCluster extends RedisCommandsBase {
   }
 
   createShardedSubscriber(): ClusterShardedSubscriber {
-    return new ClusterShardedSubscriber(this)
+    const sub = new ClusterShardedSubscriber(this)
+    this.shardedSubscribers.add(sub)
+    return sub
+  }
+
+  /** @internal */
+  untrackShardedSubscriber(sub: ClusterShardedSubscriber): void {
+    this.shardedSubscribers.delete(sub)
   }
 
   async runScript<T>(
@@ -1149,6 +962,14 @@ export class RedisCluster extends RedisCommandsBase {
 
   disconnect(): void {
     this.closing = true
+    const subs = Array.from(this.shardedSubscribers)
+    this.shardedSubscribers.clear()
+    for (let i = 0; i < subs.length; i += 1) {
+      const sub = subs[i]
+      if (sub !== undefined) {
+        sub.disconnect()
+      }
+    }
     this.clients.forEach((client) => {
       client.disconnect()
     })
@@ -1529,7 +1350,12 @@ export class RedisCluster extends RedisCommandsBase {
           continue
         }
         try {
-          const value = decodeReplyForSpec(spec, item)
+          const value = decodeReplyForSpec(
+            spec,
+            item,
+            this.textDec,
+            this.textEnc,
+          )
           results.push({ kind: 'ok', value })
         } catch (err: unknown) {
           if (err instanceof RedisError) {
@@ -1812,9 +1638,62 @@ export class RedisCluster extends RedisCommandsBase {
     return client
   }
 
+  private async queryTopologyFromClient(
+    client: RedisClient,
+  ): Promise<readonly ClusterShardInfo[]> {
+    const shardsReply = await client.raw('CLUSTER', 'SHARDS')
+    if (shardsReply.kind === 'error') {
+      if (isUnknownClusterShardsError(shardsReply)) {
+        const slotsReply = await client.raw('CLUSTER', 'SLOTS')
+        if (slotsReply.kind !== 'error') {
+          return parseClusterSlots(slotsReply, this.cfg.natMap, this.textDec)
+        }
+      }
+      return []
+    }
+    return parseClusterShards(
+      shardsReply,
+      this.useTls,
+      this.cfg.natMap,
+      this.textDec,
+    )
+  }
+
   private async doRefreshTopology(signal?: AbortSignal): Promise<void> {
+    let lastErr: Error | undefined
+    const triedReady = new Set<string>()
+
+    const readyClients: { readonly key: string; readonly client: RedisClient }[] =
+      []
+    this.clients.forEach((client, key) => {
+      if (client.status === 'ready') {
+        readyClients.push({ key, client })
+      }
+    })
+
+    for (let i = 0; i < readyClients.length; i += 1) {
+      if (this.closing) {
+        return
+      }
+      const entry = readyClients[i]
+      if (entry === undefined) {
+        continue
+      }
+      triedReady.add(entry.key)
+      try {
+        const shards = await this.queryTopologyFromClient(entry.client)
+        if (shards.length > 0) {
+          this.applyTopology(shards)
+          this.lastRefreshAt = Date.now()
+          return
+        }
+      } catch (err: unknown) {
+        lastErr = err instanceof Error ? err : new Error(String(err))
+      }
+    }
+
     const candidates: HostPort[] = []
-    const seen = new Set<string>()
+    const seen = new Set<string>(triedReady)
 
     for (let i = 0; i < this.shardList.length; i += 1) {
       const shard = this.shardList[i]
@@ -1839,8 +1718,6 @@ export class RedisCluster extends RedisCommandsBase {
       }
     }
 
-    let lastErr: Error | undefined
-
     for (let i = 0; i < candidates.length; i += 1) {
       if (this.closing) {
         return
@@ -1862,29 +1739,7 @@ export class RedisCluster extends RedisCommandsBase {
 
       try {
         await probe.connect(signal)
-        let shards: readonly ClusterShardInfo[] = []
-
-        const shardsReply = await probe.raw('CLUSTER', 'SHARDS')
-        if (shardsReply.kind === 'error') {
-          if (isUnknownClusterShardsError(shardsReply)) {
-            const slotsReply = await probe.raw('CLUSTER', 'SLOTS')
-            if (slotsReply.kind !== 'error') {
-              shards = parseClusterSlots(
-                slotsReply,
-                this.cfg.natMap,
-                this.textDec,
-              )
-            }
-          }
-        } else {
-          shards = parseClusterShards(
-            shardsReply,
-            this.useTls,
-            this.cfg.natMap,
-            this.textDec,
-          )
-        }
-
+        const shards = await this.queryTopologyFromClient(probe)
         if (shards.length > 0) {
           this.applyTopology(shards)
           this.lastRefreshAt = Date.now()
@@ -1901,7 +1756,7 @@ export class RedisCluster extends RedisCommandsBase {
       ERR_NO_HEALTHY_NODE,
       'Failed to discover Redis Cluster topology from any seed or known node',
       undefined,
-      candidates.length,
+      readyClients.length + candidates.length,
       lastErr !== undefined ? { cause: lastErr } : undefined,
     )
   }
@@ -1975,6 +1830,14 @@ export class RedisCluster extends RedisCommandsBase {
 
   private async performClose(): Promise<void> {
     const closePromises: Promise<void>[] = []
+    const subs = Array.from(this.shardedSubscribers)
+    this.shardedSubscribers.clear()
+    for (let i = 0; i < subs.length; i += 1) {
+      const sub = subs[i]
+      if (sub !== undefined) {
+        closePromises.push(sub.close().catch(swallowError))
+      }
+    }
     this.clients.forEach((client) => {
       closePromises.push(client.close().catch(swallowError))
     })

@@ -163,7 +163,15 @@ export class DedicatedRedisClient extends RedisCommandsBase {
     args: readonly RespArg[],
     opts?: CommandCallOptions,
   ): Promise<T> {
-    return executeScript(this.conn, script, keys, args, opts)
+    return executeScript(
+      this.conn,
+      script,
+      keys,
+      args,
+      opts,
+      this.textDec,
+      this.textEnc,
+    )
   }
 
   // ==========================================================================

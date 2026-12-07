@@ -4,7 +4,7 @@ import {
   RedisProtocolError,
   makeReplyError,
 } from '../errors.ts'
-import type { RespValue } from '../resp/index.ts'
+import type { RespValue, Utf8Decoder, Utf8Encoder } from '../resp/index.ts'
 import type {
   BMPopResult,
   CommandSpec,
@@ -170,7 +170,7 @@ function parseStrictInt(text: string): number {
   return value
 }
 
-function decodeIntOrStringInt(reply: RespValue): number {
+function decodeIntOrStringInt(reply: RespValue, dec?: Utf8Decoder): number {
   if (reply.kind === 'integer') {
     return reply.value
   }
@@ -181,7 +181,7 @@ function decodeIntOrStringInt(reply: RespValue): number {
     )
   }
   if (reply.kind === 'bulk' || reply.kind === 'verbatim') {
-    return parseStrictInt(decodeRespBytesToUtf8(reply.bytes))
+    return parseStrictInt(decodeRespBytesToUtf8(reply.bytes, dec))
   }
   if (reply.kind === 'simple') {
     return parseStrictInt(reply.value)
@@ -189,64 +189,81 @@ function decodeIntOrStringInt(reply: RespValue): number {
   throw unexpectedReply('integer or numeric string', reply)
 }
 
-export function decodeRespBytesToUtf8(bytes: Uint8Array): string {
-  return new TextDecoder('utf-8').decode(bytes)
+export function decodeRespBytesToUtf8(
+  bytes: Uint8Array,
+  dec?: Utf8Decoder,
+): string {
+  return (dec ?? new TextDecoder('utf-8')).decode(bytes)
 }
 
-export function decodeOk(reply: RespValue): void {
+export function decodeOk(reply: RespValue, dec?: Utf8Decoder): void {
   if (reply.kind === 'simple' && reply.value === 'OK') {
     return
   }
-  if (reply.kind === 'bulk' && decodeRespBytesToUtf8(reply.bytes) === 'OK') {
+  if (
+    reply.kind === 'bulk' &&
+    decodeRespBytesToUtf8(reply.bytes, dec) === 'OK'
+  ) {
     return
   }
   throw unexpectedReply('OK status reply', reply)
 }
 
-export function decodeOkOrNull(reply: RespValue): boolean {
+export function decodeOkOrNull(reply: RespValue, dec?: Utf8Decoder): boolean {
   if (reply.kind === 'null') {
     return false
   }
-  decodeOk(reply)
+  decodeOk(reply, dec)
   return true
 }
 
-export function decodeString(reply: RespValue): string {
+export function decodeString(reply: RespValue, dec?: Utf8Decoder): string {
   switch (reply.kind) {
     case 'simple':
       return reply.value
     case 'bulk':
     case 'verbatim':
-      return decodeRespBytesToUtf8(reply.bytes)
+      return decodeRespBytesToUtf8(reply.bytes, dec)
     default:
       throw unexpectedReply('string', reply)
   }
 }
 
-export function decodeNullableString(reply: RespValue): string | null {
+export function decodeNullableString(
+  reply: RespValue,
+  dec?: Utf8Decoder,
+): string | null {
   if (reply.kind === 'null') {
     return null
   }
-  return decodeString(reply)
+  return decodeString(reply, dec)
 }
 
-export function decodeBytes(reply: RespValue): Uint8Array {
+export function decodeBytes(
+  reply: RespValue,
+  _dec?: Utf8Decoder,
+  enc?: Utf8Encoder,
+): Uint8Array {
   switch (reply.kind) {
     case 'bulk':
     case 'verbatim':
       return reply.bytes
     case 'simple':
-      return new TextEncoder().encode(reply.value)
+      return (enc ?? new TextEncoder()).encode(reply.value)
     default:
       throw unexpectedReply('bytes', reply)
   }
 }
 
-export function decodeNullableBytes(reply: RespValue): Uint8Array | null {
+export function decodeNullableBytes(
+  reply: RespValue,
+  dec?: Utf8Decoder,
+  enc?: Utf8Encoder,
+): Uint8Array | null {
   if (reply.kind === 'null') {
     return null
   }
-  return decodeBytes(reply)
+  return decodeBytes(reply, dec, enc)
 }
 
 export function decodeInt(reply: RespValue): number {
@@ -294,7 +311,7 @@ export function decodeBool(reply: RespValue): boolean {
   throw unexpectedReply('boolean or 0/1 integer', reply)
 }
 
-export function decodeFloat(reply: RespValue): number {
+export function decodeFloat(reply: RespValue, dec?: Utf8Decoder): number {
   switch (reply.kind) {
     case 'double':
     case 'integer':
@@ -303,20 +320,26 @@ export function decodeFloat(reply: RespValue): number {
       return parseStrictFloat(reply.value)
     case 'bulk':
     case 'verbatim':
-      return parseStrictFloat(decodeRespBytesToUtf8(reply.bytes))
+      return parseStrictFloat(decodeRespBytesToUtf8(reply.bytes, dec))
     default:
       throw unexpectedReply('float', reply)
   }
 }
 
-export function decodeNullableFloat(reply: RespValue): number | null {
+export function decodeNullableFloat(
+  reply: RespValue,
+  dec?: Utf8Decoder,
+): number | null {
   if (reply.kind === 'null') {
     return null
   }
-  return decodeFloat(reply)
+  return decodeFloat(reply, dec)
 }
 
-export function decodeStringArray(reply: RespValue): readonly string[] {
+export function decodeStringArray(
+  reply: RespValue,
+  dec?: Utf8Decoder,
+): readonly string[] {
   if (reply.kind !== 'array' && reply.kind !== 'set') {
     throw unexpectedReply('array or set', reply)
   }
@@ -326,21 +349,26 @@ export function decodeStringArray(reply: RespValue): readonly string[] {
     if (item === undefined) {
       continue
     }
-    out.push(decodeString(item))
+    out.push(decodeString(item, dec))
   }
   return out
 }
 
 export function decodeNullableStringArrayOrNull(
   reply: RespValue,
+  dec?: Utf8Decoder,
 ): readonly string[] | null {
   if (reply.kind === 'null') {
     return null
   }
-  return decodeStringArray(reply)
+  return decodeStringArray(reply, dec)
 }
 
-export function decodeBytesArray(reply: RespValue): readonly Uint8Array[] {
+export function decodeBytesArray(
+  reply: RespValue,
+  dec?: Utf8Decoder,
+  enc?: Utf8Encoder,
+): readonly Uint8Array[] {
   if (reply.kind !== 'array' && reply.kind !== 'set') {
     throw unexpectedReply('array or set', reply)
   }
@@ -350,13 +378,14 @@ export function decodeBytesArray(reply: RespValue): readonly Uint8Array[] {
     if (item === undefined) {
       continue
     }
-    out.push(decodeBytes(item))
+    out.push(decodeBytes(item, dec, enc))
   }
   return out
 }
 
 export function decodeNullableStringArray(
   reply: RespValue,
+  dec?: Utf8Decoder,
 ): readonly (string | null)[] {
   if (reply.kind !== 'array') {
     throw unexpectedReply('array', reply)
@@ -367,13 +396,15 @@ export function decodeNullableStringArray(
     if (item === undefined) {
       continue
     }
-    out.push(decodeNullableString(item))
+    out.push(decodeNullableString(item, dec))
   }
   return out
 }
 
 export function decodeNullableBytesArray(
   reply: RespValue,
+  dec?: Utf8Decoder,
+  enc?: Utf8Encoder,
 ): readonly (Uint8Array | null)[] {
   if (reply.kind !== 'array') {
     throw unexpectedReply('array', reply)
@@ -384,7 +415,7 @@ export function decodeNullableBytesArray(
     if (item === undefined) {
       continue
     }
-    out.push(decodeNullableBytes(item))
+    out.push(decodeNullableBytes(item, dec, enc))
   }
   return out
 }
@@ -421,6 +452,7 @@ export function decodeBoolArray(reply: RespValue): readonly boolean[] {
 
 export function decodeNullableFloatArray(
   reply: RespValue,
+  dec?: Utf8Decoder,
 ): readonly (number | null)[] {
   if (reply.kind !== 'array') {
     throw unexpectedReply('array', reply)
@@ -431,12 +463,15 @@ export function decodeNullableFloatArray(
     if (item === undefined) {
       continue
     }
-    out.push(decodeNullableFloat(item))
+    out.push(decodeNullableFloat(item, dec))
   }
   return out
 }
 
-export function decodeStringMap(reply: RespValue): Map<string, string> {
+export function decodeStringMap(
+  reply: RespValue,
+  dec?: Utf8Decoder,
+): Map<string, string> {
   const out = new Map<string, string>()
   if (reply.kind === 'map') {
     for (let i = 0; i < reply.entries.length; i += 1) {
@@ -444,7 +479,7 @@ export function decodeStringMap(reply: RespValue): Map<string, string> {
       if (entry === undefined) {
         continue
       }
-      out.set(decodeString(entry.key), decodeString(entry.value))
+      out.set(decodeString(entry.key, dec), decodeString(entry.value, dec))
     }
     return out
   }
@@ -461,14 +496,18 @@ export function decodeStringMap(reply: RespValue): Map<string, string> {
       if (key === undefined || val === undefined) {
         continue
       }
-      out.set(decodeString(key), decodeString(val))
+      out.set(decodeString(key, dec), decodeString(val, dec))
     }
     return out
   }
   throw unexpectedReply('map or even-length array', reply)
 }
 
-export function decodeBytesMap(reply: RespValue): Map<string, Uint8Array> {
+export function decodeBytesMap(
+  reply: RespValue,
+  dec?: Utf8Decoder,
+  enc?: Utf8Encoder,
+): Map<string, Uint8Array> {
   const out = new Map<string, Uint8Array>()
   if (reply.kind === 'map') {
     for (let i = 0; i < reply.entries.length; i += 1) {
@@ -476,7 +515,10 @@ export function decodeBytesMap(reply: RespValue): Map<string, Uint8Array> {
       if (entry === undefined) {
         continue
       }
-      out.set(decodeString(entry.key), decodeBytes(entry.value))
+      out.set(
+        decodeString(entry.key, dec),
+        decodeBytes(entry.value, dec, enc),
+      )
     }
     return out
   }
@@ -493,14 +535,17 @@ export function decodeBytesMap(reply: RespValue): Map<string, Uint8Array> {
       if (key === undefined || val === undefined) {
         continue
       }
-      out.set(decodeString(key), decodeBytes(val))
+      out.set(decodeString(key, dec), decodeBytes(val, dec, enc))
     }
     return out
   }
   throw unexpectedReply('map or even-length array', reply)
 }
 
-export function decodeStringSet(reply: RespValue): Set<string> {
+export function decodeStringSet(
+  reply: RespValue,
+  dec?: Utf8Decoder,
+): Set<string> {
   if (reply.kind !== 'set' && reply.kind !== 'array') {
     throw unexpectedReply('set or array', reply)
   }
@@ -510,12 +555,15 @@ export function decodeStringSet(reply: RespValue): Set<string> {
     if (item === undefined) {
       continue
     }
-    out.add(decodeString(item))
+    out.add(decodeString(item, dec))
   }
   return out
 }
 
-export function decodeScoredMembers(reply: RespValue): readonly ScoredMember[] {
+export function decodeScoredMembers(
+  reply: RespValue,
+  dec?: Utf8Decoder,
+): readonly ScoredMember[] {
   if (reply.kind !== 'array') {
     throw unexpectedReply('array of scored members', reply)
   }
@@ -545,8 +593,8 @@ export function decodeScoredMembers(reply: RespValue): readonly ScoredMember[] {
         )
       }
       out.push({
-        member: decodeString(memberVal),
-        score: decodeFloat(scoreVal),
+        member: decodeString(memberVal, dec),
+        score: decodeFloat(scoreVal, dec),
       })
     }
     return out
@@ -567,14 +615,17 @@ export function decodeScoredMembers(reply: RespValue): readonly ScoredMember[] {
       continue
     }
     out.push({
-      member: decodeString(memberVal),
-      score: decodeFloat(scoreVal),
+      member: decodeString(memberVal, dec),
+      score: decodeFloat(scoreVal, dec),
     })
   }
   return out
 }
 
-export function decodeScanResult(reply: RespValue): ScanResult {
+export function decodeScanResult(
+  reply: RespValue,
+  dec?: Utf8Decoder,
+): ScanResult {
   if (reply.kind !== 'array' || reply.items.length !== 2) {
     throw unexpectedReply('2-element SCAN array', reply)
   }
@@ -584,12 +635,15 @@ export function decodeScanResult(reply: RespValue): ScanResult {
     throw unexpectedReply('2-element SCAN array', reply)
   }
   return {
-    cursor: decodeString(cursorVal),
-    items: decodeStringArray(itemsVal),
+    cursor: decodeString(cursorVal, dec),
+    items: decodeStringArray(itemsVal, dec),
   }
 }
 
-export function decodePairScanResult(reply: RespValue): PairScanResult {
+export function decodePairScanResult(
+  reply: RespValue,
+  dec?: Utf8Decoder,
+): PairScanResult {
   if (reply.kind !== 'array' || reply.items.length !== 2) {
     throw unexpectedReply('2-element HSCAN array', reply)
   }
@@ -599,12 +653,15 @@ export function decodePairScanResult(reply: RespValue): PairScanResult {
     throw unexpectedReply('2-element HSCAN array', reply)
   }
   return {
-    cursor: decodeString(cursorVal),
-    entries: decodeStringMap(entriesVal),
+    cursor: decodeString(cursorVal, dec),
+    entries: decodeStringMap(entriesVal, dec),
   }
 }
 
-export function decodeScoredScanResult(reply: RespValue): ScoredScanResult {
+export function decodeScoredScanResult(
+  reply: RespValue,
+  dec?: Utf8Decoder,
+): ScoredScanResult {
   if (reply.kind !== 'array' || reply.items.length !== 2) {
     throw unexpectedReply('2-element ZSCAN array', reply)
   }
@@ -614,12 +671,15 @@ export function decodeScoredScanResult(reply: RespValue): ScoredScanResult {
     throw unexpectedReply('2-element ZSCAN array', reply)
   }
   return {
-    cursor: decodeString(cursorVal),
-    items: decodeScoredMembers(itemsVal),
+    cursor: decodeString(cursorVal, dec),
+    items: decodeScoredMembers(itemsVal, dec),
   }
 }
 
-export function decodeStreamEntries(reply: RespValue): readonly StreamEntry[] {
+export function decodeStreamEntries(
+  reply: RespValue,
+  dec?: Utf8Decoder,
+): readonly StreamEntry[] {
   if (reply.kind !== 'array') {
     throw unexpectedReply('stream entries array', reply)
   }
@@ -640,16 +700,19 @@ export function decodeStreamEntries(reply: RespValue): readonly StreamEntry[] {
     const fields =
       fieldsVal.kind === 'null'
         ? new Map<string, string>()
-        : decodeStringMap(fieldsVal)
+        : decodeStringMap(fieldsVal, dec)
     out.push({
-      id: decodeString(idVal),
+      id: decodeString(idVal, dec),
       fields,
     })
   }
   return out
 }
 
-export function decodeStreamRead(reply: RespValue): readonly StreamReadResult[] {
+export function decodeStreamRead(
+  reply: RespValue,
+  dec?: Utf8Decoder,
+): readonly StreamReadResult[] {
   if (reply.kind === 'null') {
     return []
   }
@@ -661,8 +724,8 @@ export function decodeStreamRead(reply: RespValue): readonly StreamReadResult[] 
         continue
       }
       out.push({
-        stream: decodeString(entry.key),
-        entries: decodeStreamEntries(entry.value),
+        stream: decodeString(entry.key, dec),
+        entries: decodeStreamEntries(entry.value, dec),
       })
     }
     return out
@@ -686,8 +749,8 @@ export function decodeStreamRead(reply: RespValue): readonly StreamReadResult[] 
         )
       }
       out.push({
-        stream: decodeString(streamVal),
-        entries: decodeStreamEntries(entriesVal),
+        stream: decodeString(streamVal, dec),
+        entries: decodeStreamEntries(entriesVal, dec),
       })
     }
     return out
@@ -695,7 +758,10 @@ export function decodeStreamRead(reply: RespValue): readonly StreamReadResult[] 
   throw unexpectedReply('null, map, or array for XREAD', reply)
 }
 
-export function decodeXAutoClaimResult(reply: RespValue): XAutoClaimResult {
+export function decodeXAutoClaimResult(
+  reply: RespValue,
+  dec?: Utf8Decoder,
+): XAutoClaimResult {
   if (reply.kind !== 'array' || reply.items.length < 2) {
     throw unexpectedReply('XAUTOCLAIM array', reply)
   }
@@ -707,16 +773,19 @@ export function decodeXAutoClaimResult(reply: RespValue): XAutoClaimResult {
   const deletedVal = reply.items[2]
   const deletedIds =
     deletedVal !== undefined && deletedVal.kind === 'array'
-      ? decodeStringArray(deletedVal)
+      ? decodeStringArray(deletedVal, dec)
       : []
   return {
-    nextId: decodeString(nextIdVal),
-    entries: decodeStreamEntries(entriesVal),
+    nextId: decodeString(nextIdVal, dec),
+    entries: decodeStreamEntries(entriesVal, dec),
     deletedIds,
   }
 }
 
-export function decodeGeoPos(reply: RespValue): readonly (GeoCoord | null)[] {
+export function decodeGeoPos(
+  reply: RespValue,
+  dec?: Utf8Decoder,
+): readonly (GeoCoord | null)[] {
   if (reply.kind !== 'array') {
     throw unexpectedReply('array for GEOPOS', reply)
   }
@@ -736,14 +805,14 @@ export function decodeGeoPos(reply: RespValue): readonly (GeoCoord | null)[] {
       throw unexpectedReply('2-element [lon, lat] pair', item)
     }
     out.push({
-      longitude: decodeFloat(lonVal),
-      latitude: decodeFloat(latVal),
+      longitude: decodeFloat(lonVal, dec),
+      latitude: decodeFloat(latVal, dec),
     })
   }
   return out
 }
 
-export function decodeRole(reply: RespValue): RedisRole {
+export function decodeRole(reply: RespValue, dec?: Utf8Decoder): RedisRole {
   if (reply.kind !== 'array' || reply.items.length < 2) {
     throw unexpectedReply('ROLE array', reply)
   }
@@ -751,7 +820,7 @@ export function decodeRole(reply: RespValue): RedisRole {
   if (roleVal === undefined) {
     throw unexpectedReply('ROLE array', reply)
   }
-  const role = decodeString(roleVal)
+  const role = decodeString(roleVal, dec)
   if (role === 'master') {
     if (reply.items.length < 3) {
       throw unexpectedReply('master ROLE array of length 3', reply)
@@ -792,14 +861,14 @@ export function decodeRole(reply: RespValue): RedisRole {
         )
       }
       replicas.push({
-        host: decodeString(hostVal),
-        port: decodeIntOrStringInt(portVal),
-        offset: decodeIntOrStringInt(repOffsetVal),
+        host: decodeString(hostVal, dec),
+        port: decodeIntOrStringInt(portVal, dec),
+        offset: decodeIntOrStringInt(repOffsetVal, dec),
       })
     }
     return {
       kind: 'master',
-      replicationOffset: decodeIntOrStringInt(offsetVal),
+      replicationOffset: decodeIntOrStringInt(offsetVal, dec),
       replicas,
     }
   }
@@ -821,10 +890,10 @@ export function decodeRole(reply: RespValue): RedisRole {
     }
     return {
       kind: 'slave',
-      host: decodeString(hostVal),
-      port: decodeIntOrStringInt(portVal),
-      state: decodeString(stateVal),
-      offset: decodeIntOrStringInt(offsetVal),
+      host: decodeString(hostVal, dec),
+      port: decodeIntOrStringInt(portVal, dec),
+      state: decodeString(stateVal, dec),
+      offset: decodeIntOrStringInt(offsetVal, dec),
     }
   }
   if (role === 'sentinel') {
@@ -834,7 +903,7 @@ export function decodeRole(reply: RespValue): RedisRole {
     }
     return {
       kind: 'sentinel',
-      masters: decodeStringArray(mastersVal),
+      masters: decodeStringArray(mastersVal, dec),
     }
   }
   throw new RedisProtocolError(
@@ -843,7 +912,7 @@ export function decodeRole(reply: RespValue): RedisRole {
   )
 }
 
-export function decodeTime(reply: RespValue): RedisTime {
+export function decodeTime(reply: RespValue, dec?: Utf8Decoder): RedisTime {
   if (reply.kind !== 'array' || reply.items.length !== 2) {
     throw unexpectedReply('2-element TIME array', reply)
   }
@@ -853,8 +922,8 @@ export function decodeTime(reply: RespValue): RedisTime {
     throw unexpectedReply('2-element TIME array', reply)
   }
   return {
-    seconds: decodeIntOrStringInt(secVal),
-    microseconds: decodeIntOrStringInt(usecVal),
+    seconds: decodeIntOrStringInt(secVal, dec),
+    microseconds: decodeIntOrStringInt(usecVal, dec),
   }
 }
 
@@ -873,7 +942,10 @@ export function decodeBitField(reply: RespValue): readonly (number | null)[] {
   return out
 }
 
-export function decodeKeyValuePair(reply: RespValue): KeyValuePair | null {
+export function decodeKeyValuePair(
+  reply: RespValue,
+  dec?: Utf8Decoder,
+): KeyValuePair | null {
   if (reply.kind === 'null') {
     return null
   }
@@ -886,13 +958,15 @@ export function decodeKeyValuePair(reply: RespValue): KeyValuePair | null {
     throw unexpectedReply('2-element [key, value] array', reply)
   }
   return {
-    key: decodeString(keyVal),
-    value: decodeString(valueVal),
+    key: decodeString(keyVal, dec),
+    value: decodeString(valueVal, dec),
   }
 }
 
 export function decodeKeyValueBytesPair(
   reply: RespValue,
+  dec?: Utf8Decoder,
+  enc?: Utf8Encoder,
 ): KeyValueBytesPair | null {
   if (reply.kind === 'null') {
     return null
@@ -906,13 +980,14 @@ export function decodeKeyValueBytesPair(
     throw unexpectedReply('2-element [key, bytes] array', reply)
   }
   return {
-    key: decodeString(keyVal),
-    value: decodeBytes(valueVal),
+    key: decodeString(keyVal, dec),
+    value: decodeBytes(valueVal, dec, enc),
   }
 }
 
 export function decodeKeyedScoredMember(
   reply: RespValue,
+  dec?: Utf8Decoder,
 ): KeyedScoredMember | null {
   if (reply.kind === 'null') {
     return null
@@ -927,13 +1002,16 @@ export function decodeKeyedScoredMember(
     throw unexpectedReply('3-element [key, member, score] array', reply)
   }
   return {
-    key: decodeString(keyVal),
-    member: decodeString(memberVal),
-    score: decodeFloat(scoreVal),
+    key: decodeString(keyVal, dec),
+    member: decodeString(memberVal, dec),
+    score: decodeFloat(scoreVal, dec),
   }
 }
 
-export function decodeBMPopResult(reply: RespValue): BMPopResult | null {
+export function decodeBMPopResult(
+  reply: RespValue,
+  dec?: Utf8Decoder,
+): BMPopResult | null {
   if (reply.kind === 'null') {
     return null
   }
@@ -946,8 +1024,8 @@ export function decodeBMPopResult(reply: RespValue): BMPopResult | null {
     throw unexpectedReply('2-element [key, elements] array', reply)
   }
   return {
-    key: decodeString(keyVal),
-    elements: decodeStringArray(elementsVal),
+    key: decodeString(keyVal, dec),
+    elements: decodeStringArray(elementsVal, dec),
   }
 }
 
@@ -958,9 +1036,11 @@ export function decodeRaw(reply: RespValue): RespValue {
 export function decodeReplyForSpec<T>(
   spec: CommandSpec<T>,
   reply: RespValue,
+  dec?: Utf8Decoder,
+  enc?: Utf8Encoder,
 ): T {
   if (reply.kind === 'error') {
     throw makeReplyError(reply.prefix, reply.message, spec.name)
   }
-  return spec.decode(reply)
+  return spec.decode(reply, dec, enc)
 }
