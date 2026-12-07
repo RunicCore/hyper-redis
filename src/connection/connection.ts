@@ -338,7 +338,11 @@ export class RedisConnection implements CommandTransport {
     const timeoutMs = opts?.timeoutMs ?? this.cfg.commandTimeoutMs
     const deadlineAt = timeoutMs > 0 ? Date.now() + timeoutMs : 0
     const isBlocking = opts?.isBlocking === true
-    const isMulti = opts?.isMulti === true
+    const isMulti =
+      opts?.isMulti === true ||
+      commandName === 'MULTI' ||
+      commandName === 'EXEC' ||
+      commandName === 'DISCARD'
 
     return new Promise<RespReply>((resolve, reject) => {
       const op: PendingOp = {
@@ -360,6 +364,11 @@ export class RedisConnection implements CommandTransport {
         op,
         cancelled: false,
         onReply: (reply: RespReply): void => {
+          if (commandName === 'MULTI' && reply.value.kind !== 'error') {
+            this.inMulti = true
+          } else if (commandName === 'EXEC' || commandName === 'DISCARD') {
+            this.inMulti = false
+          }
           if (op.settled || op.cancelled) {
             return
           }
@@ -372,6 +381,9 @@ export class RedisConnection implements CommandTransport {
 
       this.attachOpAbort(op)
       this.unsent.push(op)
+      if (this.state.kind === 'reconnecting' && this.state.timer !== undefined) {
+        this.state.timer.ref()
+      }
       if (deadlineAt > 0) {
         this.refreshDeadlineTimer()
       }
@@ -462,10 +474,18 @@ export class RedisConnection implements CommandTransport {
 
       for (let i = 0; i < count; i += 1) {
         const idx = i
+        const cmd = commands[i]
+        const cmdName =
+          cmd !== undefined ? extractCommandName(cmd, this.textDec) : ''
         const waiter: CommandWaiter = {
           op,
           cancelled: false,
           onReply: (reply: RespReply): void => {
+            if (cmdName === 'MULTI' && reply.value.kind !== 'error') {
+              this.inMulti = true
+            } else if (cmdName === 'EXEC' || cmdName === 'DISCARD') {
+              this.inMulti = false
+            }
             if (op.settled || op.cancelled) {
               return
             }
@@ -490,6 +510,9 @@ export class RedisConnection implements CommandTransport {
 
       this.attachOpAbort(op)
       this.unsent.push(op)
+      if (this.state.kind === 'reconnecting' && this.state.timer !== undefined) {
+        this.state.timer.ref()
+      }
       if (deadlineAt > 0) {
         this.refreshDeadlineTimer()
       }
@@ -1045,12 +1068,19 @@ export class RedisConnection implements CommandTransport {
     ) {
       return
     }
-    if (
-      reply.value.kind === 'push' &&
-      this.hooks.onPush !== undefined &&
-      this.hooks.onPush(reply.value.items, reply.attrs)
-    ) {
-      return
+    if (reply.value.kind === 'push') {
+      if (this.hooks.onSubscriberReply === undefined) {
+        if (this.hooks.onPush !== undefined) {
+          this.hooks.onPush(reply.value.items, reply.attrs)
+        }
+        return
+      }
+      if (
+        this.hooks.onPush !== undefined &&
+        this.hooks.onPush(reply.value.items, reply.attrs)
+      ) {
+        return
+      }
     }
     const waiter = this.inFlight.shift()
     if (waiter === undefined) {
@@ -1213,6 +1243,9 @@ export class RedisConnection implements CommandTransport {
     const timer = setTimeout(() => {
       void this.runReconnectAttempt()
     }, delay)
+    if (this.unsent.length === 0) {
+      timer.unref()
+    }
     this.setState({ kind: 'reconnecting', attempt, timer })
   }
 

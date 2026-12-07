@@ -336,17 +336,120 @@ function parseBoolParam(raw: string, label: string): boolean {
   throw invalidConfig(`Invalid boolean for ${label}: "${raw}"`)
 }
 
+function redactRedisUrl(rawUrl: string): string {
+  let out = rawUrl
+  const schemeSepIdx = out.indexOf('://')
+  if (schemeSepIdx !== -1) {
+    const afterScheme = schemeSepIdx + 3
+    let endAuthority = out.length
+    for (let i = afterScheme; i < out.length; i += 1) {
+      const ch = out.charCodeAt(i)
+      if (ch === 0x2f || ch === 0x3f || ch === 0x23) {
+        endAuthority = i
+        break
+      }
+    }
+    let atIdx = -1
+    for (let i = endAuthority - 1; i >= afterScheme; i -= 1) {
+      if (out.charCodeAt(i) === 0x40) {
+        atIdx = i
+        break
+      }
+    }
+    if (atIdx !== -1) {
+      out = out.slice(0, afterScheme) + '***' + out.slice(atIdx)
+    }
+  } else {
+    let endAuthority = out.length
+    for (let i = 0; i < out.length; i += 1) {
+      const ch = out.charCodeAt(i)
+      if (ch === 0x2f || ch === 0x3f || ch === 0x23) {
+        endAuthority = i
+        break
+      }
+    }
+    let atIdx = -1
+    for (let i = endAuthority - 1; i >= 0; i -= 1) {
+      if (out.charCodeAt(i) === 0x40) {
+        atIdx = i
+        break
+      }
+    }
+    if (atIdx !== -1) {
+      out = '***' + out.slice(atIdx)
+    }
+  }
+
+  // Also redact password=... in query string if present
+  let qIdx = -1
+  for (let i = 0; i < out.length; i += 1) {
+    if (out.charCodeAt(i) === 0x3f) {
+      qIdx = i
+      break
+    }
+  }
+  if (qIdx !== -1) {
+    let hIdx = out.length
+    for (let i = qIdx + 1; i < out.length; i += 1) {
+      if (out.charCodeAt(i) === 0x23) {
+        hIdx = i
+        break
+      }
+    }
+    const queryPart = out.slice(qIdx + 1, hIdx)
+    const parts: string[] = []
+    let segStart = 0
+    while (segStart <= queryPart.length) {
+      let ampIdx = queryPart.length
+      for (let i = segStart; i < queryPart.length; i += 1) {
+        if (queryPart.charCodeAt(i) === 0x26) {
+          ampIdx = i
+          break
+        }
+      }
+      const seg = queryPart.slice(segStart, ampIdx)
+      let eqIdx = -1
+      for (let i = 0; i < seg.length; i += 1) {
+        if (seg.charCodeAt(i) === 0x3d) {
+          eqIdx = i
+          break
+        }
+      }
+      if (eqIdx !== -1 && seg.slice(0, eqIdx) === 'password') {
+        parts.push('password=***')
+      } else {
+        parts.push(seg)
+      }
+      segStart = ampIdx + 1
+    }
+    out = out.slice(0, qIdx + 1) + parts.join('&') + out.slice(hIdx)
+  }
+
+  return out
+}
+
 export function parseRedisUrl(rawUrl: string): ParsedRedisUrl {
   const schemeSepIdx = rawUrl.indexOf('://')
   if (schemeSepIdx <= 0) {
-    throw invalidConfig(`Invalid Redis URL (missing scheme): "${rawUrl}"`)
+    throw invalidConfig(
+      `Invalid Redis URL (missing scheme): "${redactRedisUrl(rawUrl)}"`,
+    )
   }
   const scheme = rawUrl.slice(0, schemeSepIdx).toLowerCase()
   if (scheme !== 'redis' && scheme !== 'rediss' && scheme !== 'redis+unix') {
     throw invalidConfig(`Unsupported Redis URL scheme: "${scheme}"`)
   }
 
-  const rest = rawUrl.slice(schemeSepIdx + 3)
+  const rawRest = rawUrl.slice(schemeSepIdx + 3)
+  let hashIdx = -1
+  for (let i = 0; i < rawRest.length; i += 1) {
+    if (rawRest.charCodeAt(i) === 0x23) {
+      hashIdx = i
+      break
+    }
+  }
+  const rest = hashIdx === -1 ? rawRest : rawRest.slice(0, hashIdx)
+
   let queryIdx = -1
   for (let i = 0; i < rest.length; i += 1) {
     if (rest.charCodeAt(i) === 0x3f) {

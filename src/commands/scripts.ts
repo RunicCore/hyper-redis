@@ -1,6 +1,11 @@
 import { createHash } from '#crypto'
 import { ERR_NOSCRIPT, RedisReplyError, makeReplyError } from '../errors.ts'
-import type { RespArg, RespValue } from '../resp/index.ts'
+import type {
+  RespArg,
+  RespValue,
+  Utf8Decoder,
+  Utf8Encoder,
+} from '../resp/index.ts'
 import { decodeReplyForSpec } from './decoders.ts'
 import type {
   CommandCallOptions,
@@ -13,14 +18,22 @@ import type {
 export interface ScriptDefinition<T> {
   readonly source: string
   readonly access: 'read' | 'write'
-  readonly decode: (reply: RespValue) => T
+  readonly decode: (
+    reply: RespValue,
+    dec?: Utf8Decoder,
+    enc?: Utf8Encoder,
+  ) => T
 }
 
 export interface RedisScript<T> {
   readonly source: string
   readonly sha1: string
   readonly access: 'read' | 'write'
-  readonly decode: (reply: RespValue) => T
+  readonly decode: (
+    reply: RespValue,
+    dec?: Utf8Decoder,
+    enc?: Utf8Encoder,
+  ) => T
   evalShaSpec(
     keys: readonly RedisKey[],
     args: readonly RespArg[],
@@ -39,13 +52,17 @@ class CompiledRedisScript<T> implements RedisScript<T> {
   readonly source: string
   readonly sha1: string
   readonly access: 'read' | 'write'
-  readonly decode: (reply: RespValue) => T
+  readonly decode: (
+    reply: RespValue,
+    dec?: Utf8Decoder,
+    enc?: Utf8Encoder,
+  ) => T
 
   constructor(
     source: string,
     sha1: string,
     access: 'read' | 'write',
-    decode: (reply: RespValue) => T,
+    decode: (reply: RespValue, dec?: Utf8Decoder, enc?: Utf8Encoder) => T,
   ) {
     this.source = source
     this.sha1 = sha1
@@ -95,32 +112,35 @@ export async function executeScript<T>(
   keys: readonly RedisKey[],
   args: readonly RespArg[],
   opts?: CommandCallOptions,
+  dec?: Utf8Decoder,
+  enc?: Utf8Encoder,
 ): Promise<T> {
-  const shaSpec = script.evalShaSpec(keys, args)
-  try {
-    const reply = await transport.sendRaw(shaSpec.args, opts)
-    if (reply.value.kind === 'error') {
-      const err = makeReplyError(
-        reply.value.prefix,
-        reply.value.message,
-        shaSpec.name,
-      )
-      if (err.code !== ERR_NOSCRIPT) {
+  if (transport.hasLoadedScript(script.sha1)) {
+    const shaSpec = script.evalShaSpec(keys, args)
+    try {
+      const reply = await transport.sendRaw(shaSpec.args, opts)
+      if (reply.value.kind === 'error') {
+        const err = makeReplyError(
+          reply.value.prefix,
+          reply.value.message,
+          shaSpec.name,
+        )
+        if (err.code !== ERR_NOSCRIPT) {
+          throw err
+        }
+      } else {
+        return shaSpec.decode(reply.value, dec, enc)
+      }
+    } catch (err: unknown) {
+      if (!(err instanceof RedisReplyError && err.code === ERR_NOSCRIPT)) {
         throw err
       }
-    } else {
-      transport.markScriptLoaded(script.sha1)
-      return shaSpec.decode(reply.value)
-    }
-  } catch (err: unknown) {
-    if (!(err instanceof RedisReplyError && err.code === ERR_NOSCRIPT)) {
-      throw err
     }
   }
 
   const evalSpec = script.evalSpec(keys, args)
   const fallbackReply = await transport.sendRaw(evalSpec.args, opts)
-  const decoded = decodeReplyForSpec(evalSpec, fallbackReply.value)
+  const decoded = decodeReplyForSpec(evalSpec, fallbackReply.value, dec, enc)
   transport.markScriptLoaded(script.sha1)
   return decoded
 }

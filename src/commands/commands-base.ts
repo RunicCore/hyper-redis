@@ -1,4 +1,10 @@
-import type { RespArg, RespReply, RespValue } from '../resp/index.ts'
+import type {
+  RespArg,
+  RespReply,
+  RespValue,
+  Utf8Decoder,
+  Utf8Encoder,
+} from '../resp/index.ts'
 import {
   aclWhoAmISpec,
   appendSpec,
@@ -71,6 +77,7 @@ import {
   lPopBytesSpec,
   lPopCountSpec,
   lPopSpec,
+  lPosCountSpec,
   lPosSpec,
   lPushSpec,
   lPushXSpec,
@@ -189,6 +196,7 @@ import type {
   GeoUnit,
   GetExOptions,
   HExpireOptions,
+  LPosOptions,
   ListDirection,
   PairScanResult,
   RedisKey,
@@ -232,6 +240,9 @@ import {
 export { decodeReplyForSpec } from './decoders.ts'
 
 export abstract class RedisCommandsBase {
+  protected readonly textDec: Utf8Decoder = new TextDecoder('utf-8')
+  protected readonly textEnc: Utf8Encoder = new TextEncoder()
+
   protected abstract dispatchSpec(
     spec: CommandSpec<unknown>,
     opts?: CommandCallOptions,
@@ -250,7 +261,7 @@ export abstract class RedisCommandsBase {
 
   async exec<T>(spec: CommandSpec<T>, opts?: CommandCallOptions): Promise<T> {
     const reply = await this.dispatchSpec(spec, opts)
-    return decodeReplyForSpec(spec, reply)
+    return decodeReplyForSpec(spec, reply, this.textDec, this.textEnc)
   }
 
   abstract raw(name: string, ...args: RespArg[]): Promise<RespValue>
@@ -261,14 +272,21 @@ export abstract class RedisCommandsBase {
   // ==========================================================================
 
   async get(key: RedisKey, opts?: CommandCallOptions): Promise<string | null> {
-    return decodeNullableString(await this.sendChecked(getSpec(key), opts))
+    return decodeNullableString(
+      await this.sendChecked(getSpec(key), opts),
+      this.textDec,
+    )
   }
 
   async getBytes(
     key: RedisKey,
     opts?: CommandCallOptions,
   ): Promise<Uint8Array | null> {
-    return decodeNullableBytes(await this.sendChecked(getBytesSpec(key), opts))
+    return decodeNullableBytes(
+      await this.sendChecked(getBytesSpec(key), opts),
+      this.textDec,
+      this.textEnc,
+    )
   }
 
   async set(
@@ -277,7 +295,10 @@ export abstract class RedisCommandsBase {
     setOpts?: SetOptions,
     callOpts?: CommandCallOptions,
   ): Promise<boolean> {
-    return decodeOkOrNull(await this.sendChecked(setSpec(key, value, setOpts), callOpts))
+    return decodeOkOrNull(
+      await this.sendChecked(setSpec(key, value, setOpts), callOpts),
+      this.textDec,
+    )
   }
 
   setGet(
@@ -293,7 +314,10 @@ export abstract class RedisCommandsBase {
     keys: readonly RedisKey[],
     opts?: CommandCallOptions,
   ): Promise<readonly (string | null)[]> {
-    return decodeNullableStringArray(await this.sendChecked(mGetSpec(keys), opts))
+    return decodeNullableStringArray(
+      await this.sendChecked(mGetSpec(keys), opts),
+      this.textDec,
+    )
   }
 
   mGetBytes(
@@ -593,7 +617,10 @@ export abstract class RedisCommandsBase {
   }
 
   async ping(message?: string, opts?: CommandCallOptions): Promise<string> {
-    return decodeString(await this.sendChecked(pingSpec(message), opts))
+    return decodeString(
+      await this.sendChecked(pingSpec(message), opts),
+      this.textDec,
+    )
   }
 
   echo(message: string, opts?: CommandCallOptions): Promise<string> {
@@ -706,7 +733,10 @@ export abstract class RedisCommandsBase {
     key: RedisKey,
     opts?: CommandCallOptions,
   ): Promise<Map<string, string>> {
-    return decodeStringMap(await this.sendChecked(hGetAllSpec(key), opts))
+    return decodeStringMap(
+      await this.sendChecked(hGetAllSpec(key), opts),
+      this.textDec,
+    )
   }
 
   hGetAllBytes(
@@ -948,10 +978,19 @@ export abstract class RedisCommandsBase {
   lPos(
     key: RedisKey,
     element: RespArg,
-    posOpts?: { readonly rank?: number; readonly maxLen?: number },
+    posOpts?: Omit<LPosOptions, 'count'>,
     callOpts?: CommandCallOptions,
   ): Promise<number | null> {
     return this.exec(lPosSpec(key, element, posOpts), callOpts)
+  }
+
+  lPosCount(
+    key: RedisKey,
+    element: RespArg,
+    posOpts?: LPosOptions,
+    callOpts?: CommandCallOptions,
+  ): Promise<readonly number[]> {
+    return this.exec(lPosCountSpec(key, element, posOpts), callOpts)
   }
 
   // ==========================================================================

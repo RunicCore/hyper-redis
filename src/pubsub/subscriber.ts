@@ -121,7 +121,10 @@ export class RedisSubscriber {
     (msg: PubSubMessage) => void
   >()
   private readonly closeHooks: Set<() => void> = new Set<() => void>()
-  private pendingSunsubCount = 0
+  private readonly pendingSunsubByChannel: Map<string, number> = new Map<
+    string,
+    number
+  >()
 
   constructor(
     config?: RedisConfig | ResolvedRedisConfig,
@@ -135,7 +138,7 @@ export class RedisSubscriber {
       onBeforeReady: (conn: RedisConnection): Promise<void> =>
         this.handleBeforeReady(conn),
       onDisconnect: (): void => {
-        this.pendingSunsubCount = 0
+        this.pendingSunsubByChannel.clear()
         if (opts?.onDisconnect !== undefined) {
           opts.onDisconnect()
         }
@@ -331,7 +334,15 @@ export class RedisSubscriber {
       return
     }
     const count = targets.length
-    this.pendingSunsubCount += count
+    for (let i = 0; i < count; i += 1) {
+      const ch = targets[i]
+      if (ch !== undefined) {
+        this.pendingSunsubByChannel.set(
+          ch,
+          (this.pendingSunsubByChannel.get(ch) ?? 0) + 1,
+        )
+      }
+    }
     let batchCompleted = false
     try {
       const cmds: (readonly RespArg[])[] = []
@@ -343,12 +354,14 @@ export class RedisSubscriber {
       }
       const replies = await this.conn.sendBatch(cmds)
       batchCompleted = true
-      let errorCount = 0
       let firstError: Error | undefined
       for (let i = 0; i < replies.length; i += 1) {
         const reply = replies[i]
         if (reply !== undefined && reply.value.kind === 'error') {
-          errorCount += 1
+          const ch = targets[i]
+          if (ch !== undefined) {
+            this.decrementPendingSunsub(ch)
+          }
           if (firstError === undefined) {
             firstError = makeReplyError(
               reply.value.prefix,
@@ -357,12 +370,6 @@ export class RedisSubscriber {
             )
           }
         }
-      }
-      if (errorCount > 0) {
-        this.pendingSunsubCount = Math.max(
-          0,
-          this.pendingSunsubCount - errorCount,
-        )
       }
       if (firstError !== undefined) {
         throw firstError
@@ -375,7 +382,12 @@ export class RedisSubscriber {
       }
     } finally {
       if (!batchCompleted) {
-        this.pendingSunsubCount = Math.max(0, this.pendingSunsubCount - count)
+        for (let i = 0; i < count; i += 1) {
+          const ch = targets[i]
+          if (ch !== undefined) {
+            this.decrementPendingSunsub(ch)
+          }
+        }
       }
     }
   }
@@ -549,19 +561,32 @@ export class RedisSubscriber {
     })
   }
 
+  private decrementPendingSunsub(channel: string): void {
+    const current = this.pendingSunsubByChannel.get(channel)
+    if (current === undefined) {
+      return
+    }
+    if (current <= 1) {
+      this.pendingSunsubByChannel.delete(channel)
+    } else {
+      this.pendingSunsubByChannel.set(channel, current - 1)
+    }
+  }
+
   private handleSubscriberReply(reply: RespReply): boolean {
     const val = reply.value
     if (val.kind !== 'array' && val.kind !== 'push') {
       return false
     }
+    const isPush = val.kind === 'push'
     const items = val.items
     const first = items[0]
     if (first === undefined) {
-      return false
+      return isPush
     }
     const rawTag = extractString(first, this.textDec)
     if (rawTag === undefined) {
-      return false
+      return isPush
     }
     const tag = rawTag.toLowerCase()
 
@@ -635,14 +660,15 @@ export class RedisSubscriber {
       }
 
       case 'sunsubscribe': {
-        if (this.pendingSunsubCount > 0) {
-          this.pendingSunsubCount -= 1
-          return false
-        }
         const chVal = items[1]
         const countVal = items[2]
         const channel =
           chVal !== undefined ? (extractString(chVal, this.textDec) ?? '') : ''
+        const pending = this.pendingSunsubByChannel.get(channel) ?? 0
+        if (pending > 0) {
+          this.decrementPendingSunsub(channel)
+          return false
+        }
         const count = countVal !== undefined ? extractCount(countVal) : 0
         this.shardedChannels.delete(channel)
         this.dispatchMessage({
@@ -662,7 +688,7 @@ export class RedisSubscriber {
         return false
 
       default:
-        return false
+        return isPush
     }
   }
 

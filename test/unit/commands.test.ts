@@ -576,7 +576,7 @@ describe('defineScript & executeScript', () => {
     assert.equal(script.sha1, 'a9993e364706816aba3e25717850c26c9cd0d89d')
   })
 
-  it('tries EVALSHA first, falls back to EVAL on NOSCRIPT (4002), and marks script loaded', async () => {
+  it('sends EVAL on first run, marks loaded, uses EVALSHA thereafter, and falls back to EVAL on NOSCRIPT (4002)', async () => {
     const transport = new MockTransport()
     const script = defineScript({
       source: 'return redis.call("GET", KEYS[1])',
@@ -584,24 +584,11 @@ describe('defineScript & executeScript', () => {
       decode: decodeString,
     })
 
-    transport.enqueueRaw({
-      kind: 'error',
-      prefix: 'NOSCRIPT',
-      message: 'No matching script. Please use EVAL.',
-    })
-    transport.enqueueRaw(bulk('hello'))
-
-    const result = await executeScript(transport, script, ['k1'], ['arg1'])
-    assert.equal(result, 'hello')
-    assert.equal(transport.rawCalls.length, 2)
+    transport.enqueueRaw(bulk('first'))
+    const r1 = await executeScript(transport, script, ['k1'], ['arg1'])
+    assert.equal(r1, 'first')
+    assert.equal(transport.rawCalls.length, 1)
     assert.deepEqual(transport.rawCalls[0], [
-      'EVALSHA',
-      script.sha1,
-      1,
-      'k1',
-      'arg1',
-    ])
-    assert.deepEqual(transport.rawCalls[1], [
       'EVAL',
       script.source,
       1,
@@ -609,9 +596,45 @@ describe('defineScript & executeScript', () => {
       'arg1',
     ])
     assert.equal(transport.hasLoadedScript(script.sha1), true)
+
+    transport.enqueueRaw(bulk('second'))
+    const r2 = await executeScript(transport, script, ['k1'], ['arg2'])
+    assert.equal(r2, 'second')
+    assert.equal(transport.rawCalls.length, 2)
+    assert.deepEqual(transport.rawCalls[1], [
+      'EVALSHA',
+      script.sha1,
+      1,
+      'k1',
+      'arg2',
+    ])
+
+    transport.enqueueRaw({
+      kind: 'error',
+      prefix: 'NOSCRIPT',
+      message: 'No matching script. Please use EVAL.',
+    })
+    transport.enqueueRaw(bulk('third'))
+    const r3 = await executeScript(transport, script, ['k1'], ['arg3'])
+    assert.equal(r3, 'third')
+    assert.equal(transport.rawCalls.length, 4)
+    assert.deepEqual(transport.rawCalls[2], [
+      'EVALSHA',
+      script.sha1,
+      1,
+      'k1',
+      'arg3',
+    ])
+    assert.deepEqual(transport.rawCalls[3], [
+      'EVAL',
+      script.source,
+      1,
+      'k1',
+      'arg3',
+    ])
   })
 
-  it('uses EVALSHA_RO and EVAL_RO for read-only scripts', async () => {
+  it('uses EVAL_RO on first run and EVALSHA_RO thereafter for read-only scripts', async () => {
     const transport = new MockTransport()
     const script = defineScript({
       source: 'return ARGV[1]',
@@ -619,18 +642,22 @@ describe('defineScript & executeScript', () => {
       decode: decodeString,
     })
 
+    transport.enqueueRaw(bulk('ro-first'))
+    const r1 = await executeScript(transport, script, [], ['ro-first'])
+    assert.equal(r1, 'ro-first')
+    assert.equal(transport.rawCalls[0]?.[0], 'EVAL_RO')
+    assert.equal(transport.hasLoadedScript(script.sha1), true)
+
     transport.enqueueRaw({
       kind: 'error',
       prefix: 'NOSCRIPT',
       message: 'No matching script.',
     })
-    transport.enqueueRaw(bulk('ro-value'))
-
-    const result = await executeScript(transport, script, [], ['ro-value'])
-    assert.equal(result, 'ro-value')
-    assert.equal(transport.rawCalls[0]?.[0], 'EVALSHA_RO')
-    assert.equal(transport.rawCalls[1]?.[0], 'EVAL_RO')
-    assert.equal(transport.hasLoadedScript(script.sha1), true)
+    transport.enqueueRaw(bulk('ro-fallback'))
+    const r2 = await executeScript(transport, script, [], ['ro-fallback'])
+    assert.equal(r2, 'ro-fallback')
+    assert.equal(transport.rawCalls[1]?.[0], 'EVALSHA_RO')
+    assert.equal(transport.rawCalls[2]?.[0], 'EVAL_RO')
   })
 })
 

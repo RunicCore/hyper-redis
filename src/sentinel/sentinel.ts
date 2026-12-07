@@ -236,7 +236,6 @@ export class RedisSentinelClient extends RedisCommandsBase {
   private readonly failoverRetryDelayMs: number
   private readonly pollIntervalMs: number
   private readonly watchEvents: boolean
-  private readonly textDec: Utf8Decoder = new TextDecoder('utf-8')
   private readonly masterTransport: SentinelMasterTransport
 
   private sentinelIdx = 0
@@ -448,13 +447,72 @@ export class RedisSentinelClient extends RedisCommandsBase {
     return new RedisMulti(this.masterTransport)
   }
 
-  runScript<T>(
+  async runScript<T>(
     script: RedisScript<T>,
     keys: readonly RedisKey[],
     args: readonly RespArg[],
     opts?: CommandCallOptions,
   ): Promise<T> {
-    return executeScript(this.masterTransport, script, keys, args, opts)
+    if (this.closing) {
+      throw new RedisConnectionError(
+        ERR_CLIENT_CLOSED,
+        'Sentinel client is closed',
+      )
+    }
+    if (this.masterClient === undefined) {
+      await this.refreshTopology()
+    }
+    if (script.access === 'read') {
+      if (this.readPreference === 'replica') {
+        const rep = this.pickHealthyReplica()
+        if (rep === undefined) {
+          throw new RedisClusterError(
+            ERR_NO_HEALTHY_NODE,
+            `No healthy replica available for Sentinel group "${this.masterName}"`,
+          )
+        }
+        return executeScript(
+          rep.client.connection,
+          script,
+          keys,
+          args,
+          opts,
+          this.textDec,
+          this.textEnc,
+        )
+      }
+      if (this.readPreference === 'prefer-replica') {
+        const rep = this.pickHealthyReplica()
+        if (rep !== undefined) {
+          try {
+            return await executeScript(
+              rep.client.connection,
+              script,
+              keys,
+              args,
+              opts,
+              this.textDec,
+              this.textEnc,
+            )
+          } catch (err: unknown) {
+            if (err instanceof RedisConnectionError) {
+              void this.refreshTopology().catch(swallowError)
+            } else {
+              throw err
+            }
+          }
+        }
+      }
+    }
+    return executeScript(
+      this.masterTransport,
+      script,
+      keys,
+      args,
+      opts,
+      this.textDec,
+      this.textEnc,
+    )
   }
 
   override async raw(name: string, ...args: RespArg[]): Promise<RespValue> {
@@ -781,7 +839,7 @@ export class RedisSentinelClient extends RedisCommandsBase {
       }
       let fields: Map<string, string>
       try {
-        fields = decodeStringMap(item)
+        fields = decodeStringMap(item, this.textDec)
       } catch {
         continue
       }

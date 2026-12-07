@@ -1,5 +1,11 @@
 import type { RedisError } from '../errors.ts'
-import type { RespArg, RespReply, RespValue } from '../resp/index.ts'
+import type {
+  RespArg,
+  RespReply,
+  RespValue,
+  Utf8Decoder,
+  Utf8Encoder,
+} from '../resp/index.ts'
 
 export type RedisKey = string | Uint8Array
 
@@ -16,7 +22,11 @@ export interface CommandSpec<T> {
   readonly access: CommandAccess
   readonly blocking: boolean
   readonly keys: KeySpec
-  readonly decode: (reply: RespValue) => T
+  readonly decode: (
+    reply: RespValue,
+    dec?: Utf8Decoder,
+    enc?: Utf8Encoder,
+  ) => T
 }
 
 export interface CommandCallOptions {

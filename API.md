@@ -307,11 +307,11 @@ await cluster.close()
 | `refreshTopology(force?, signal?)` | `Promise<void>` | Refreshes slot-to-shard mapping (respecting `minRefreshIntervalMs` unless `force = true`). |
 | `nodes(role?)` | `readonly ClusterNodeInfo[]` | Lists known `'master' \| 'replica' \| 'all'` nodes. |
 | `onNode(nodeIdOrAddress)` | `RedisClient` | Returns the node-specific `RedisClient` for targeted operations (`scan`, `dbSize`, `info`, `flushDb`). |
-| `pipeline()` | `ClusterPipeline` | Groups commands by target node, executes concurrently, retries `MOVED`/`ASK`, and preserves caller order. |
-| `multi()` | `ClusterMulti` | Validates all keys hash to one slot (throws `5004` on cross-slot) and executes atomic `MULTI`/`EXEC` with redirection handling. |
-| `createShardedSubscriber()` | `ClusterShardedSubscriber` | Manages slot-routed `SSUBSCRIBE` / `SUNSUBSCRIBE` with automatic re-subscription on slot migration. |
+| `pipeline()` | `ClusterPipeline` | Full fluent builder parity with `RedisPipeline`; groups commands by target node, executes concurrently, retries `MOVED`/`ASK`, and preserves caller order. |
+| `multi()` | `ClusterMulti` | Full fluent builder parity with `RedisMulti`; validates all keys hash to one slot (throws `5004` on cross-slot) and executes atomic `MULTI`/`EXEC` with redirection handling. |
+| `createShardedSubscriber()` | `ClusterShardedSubscriber` | Manages slot-routed `SSUBSCRIBE` / `SUNSUBSCRIBE` with automatic re-subscription on slot migration; tracked and closed/disconnected automatically by `RedisCluster.close()`/`disconnect()`. |
 | `runScript(script, keys, args, opts?)` | `Promise<T>` | Slot-routes `EVALSHA` with automatic `NOSCRIPT` fallback to `EVAL`. |
-| `close()` / `disconnect()` / `[Symbol.asyncDispose]()` | `Promise<void>` / `void` | Closes all cached node connections. |
+| `close()` / `disconnect()` / `[Symbol.asyncDispose]()` | `Promise<void>` / `void` | Closes all cached node connections and tracked sharded subscribers. |
 
 ---
 
@@ -337,9 +337,11 @@ const value = await handle.get().client().get('key')
 | Export | Description |
 | --- | --- |
 | `RealmRedisConfig` | Pure-data deep-readonly Redis config (primitives only, compatible with `freeze(build(...))`). |
-| `RealmRedisSentinelConfig` | Pure-data deep-readonly Sentinel config. |
-| `RealmRedisClusterConfig` | Pure-data deep-readonly Cluster config. |
+| `RealmRedisSentinelConfig` | Pure-data deep-readonly Sentinel config with TLS (`tls*`, `sentinelTls*`), `allowResp2Fallback`, `natMap?: readonly (readonly [string, string])[]`, and `failoverRetryAttempts` / `failoverRetryDelayMs` / `pollIntervalMs` / `watchEvents`. |
+| `RealmRedisClusterConfig` | Pure-data deep-readonly Cluster config with TLS (`tls*`), `allowResp2Fallback`, `natMap?: readonly (readonly [string, string])[]`, and `minRefreshIntervalMs` / `retryDelayMs`. |
 | `realmConfigToRedisConfig(cfg)` | Converts a `Shared<RealmRedisConfig> \| RealmRedisConfig` into a standard `RedisConfig`. |
+| `realmSentinelConfigToSentinelConfig(cfg)` | Converts a `Shared<RealmRedisSentinelConfig> \| RealmRedisSentinelConfig` into a standard `RedisSentinelConfig`. |
+| `realmClusterConfigToClusterConfig(cfg)` | Converts a `Shared<RealmRedisClusterConfig> \| RealmRedisClusterConfig` into a standard `RedisClusterConfig`. |
 | `RedisRealmHandle` | Holds `Shared<RealmRedisConfig>`; provides lazy `client(): RedisClient`, `isClosed`, `close()`, and `[Symbol.asyncDispose]()`. Throws `1005` after close. |
 | `RedisSentinelRealmHandle` | Holds `Shared<RealmRedisSentinelConfig>`; provides lazy `client(): RedisSentinelClient`, `isClosed`, `close()`, and `[Symbol.asyncDispose]()`. |
 | `RedisClusterRealmHandle` | Holds `Shared<RealmRedisClusterConfig>`; provides lazy `cluster(): RedisCluster`, `isClosed`, `close()`, and `[Symbol.asyncDispose]()`. |
@@ -503,7 +505,7 @@ Every typed command uses a shared decoder so callers receive the exact same Type
 | **Strings & Bitmaps** | `get`, `getBytes`, `set`, `setGet`, `mGet`, `mGetBytes`, `mSet`, `mSetNx`, `getDel`, `getEx`, `incr`, `incrBy`, `incrByBigInt`, `incrByFloat`, `decr`, `decrBy`, `append`, `getRange`, `setRange`, `strLen`, `setBit`, `getBit`, `bitCount`, `bitOp`, `bitPos`, `bitField` |
 | **Keys & Server** | `del`, `unlink`, `exists`, `expire`, `pExpire`, `expireAt`, `pExpireAt`, `ttl`, `pTtl`, `persist`, `type`, `rename`, `renameNx`, `copy`, `dump`, `restore`, `scan`, `scanIter`, `ping`, `echo`, `dbSize`, `flushDb`, `info`, `time`, `role`, `clientSetName`, `clientId`, `aclWhoAmI`, `configGet`, `configSet` |
 | **Hashes** | `hGet`, `hGetBytes`, `hSet`, `hSetNx`, `hMGet`, `hMGetBytes`, `hGetAll`, `hGetAllBytes`, `hDel`, `hExists`, `hIncrBy`, `hIncrByFloat`, `hKeys`, `hVals`, `hLen`, `hExpire`, `hTtl`, `hScan`, `hScanIter` |
-| **Lists** | `lPush`, `rPush`, `lPushX`, `rPushX`, `lPop`, `lPopBytes`, `lPopCount`, `rPop`, `rPopBytes`, `rPopCount`, `lMove`, `lRange`, `lRangeBytes`, `lIndex`, `lSet`, `lLen`, `lRem`, `lTrim`, `lPos` *(blocking `bLPop`, `bRPop`, `bLMove`, `bMPop` on `DedicatedRedisClient` / `RedisPool`)* |
+| **Lists** | `lPush`, `rPush`, `lPushX`, `rPushX`, `lPop`, `lPopBytes`, `lPopCount`, `rPop`, `rPopBytes`, `rPopCount`, `lMove`, `lRange`, `lRangeBytes`, `lIndex`, `lSet`, `lLen`, `lRem`, `lTrim`, `lPos`, `lPosCount` *(blocking `bLPop`, `bRPop`, `bLMove`, `bMPop` on `DedicatedRedisClient` / `RedisPool`)* |
 | **Sets** | `sAdd`, `sRem`, `sMembers`, `sIsMember`, `sMIsMember`, `sCard`, `sPop`, `sRandMember`, `sMove`, `sUnion`, `sUnionStore`, `sInter`, `sInterStore`, `sDiff`, `sDiffStore`, `sScan`, `sScanIter` |
 | **Sorted Sets** | `zAdd`, `zRem`, `zScore`, `zMScore`, `zRank`, `zRevRank`, `zCard`, `zCount`, `zLexCount`, `zIncrBy`, `zRange`, `zRangeWithScores`, `zRangeStore`, `zPopMin`, `zPopMax`, `zRemRangeByRank`, `zRemRangeByScore`, `zRemRangeByLex`, `zUnion`, `zUnionStore`, `zInter`, `zInterStore`, `zDiff`, `zDiffStore`, `zScan`, `zScanIter` *(blocking `bZPopMin`, `bZPopMax` on `DedicatedRedisClient` / `RedisPool`)* |
 | **Streams** | `xAdd`, `xRead`, `xReadGroup`, `xRange`, `xRevRange`, `xLen`, `xTrim`, `xDel`, `xGroupCreate`, `xGroupDestroy`, `xGroupCreateConsumer`, `xGroupDelConsumer`, `xAck`, `xPending`, `xClaim`, `xAutoClaim`, `xInfoStream`, `xInfoGroups`, `xInfoConsumers` *(blocking `xReadBlock`, `xReadGroupBlock` on `DedicatedRedisClient` / `RedisPool`)* |
