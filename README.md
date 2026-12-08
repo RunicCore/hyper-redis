@@ -488,17 +488,19 @@ const server = await serve({ port: 8080, realms: 4 }, async (req) => {
 
 ## Benchmarks
 
-Measured on the same live Docker Redis `8.8.0` container (`redis:8.8.0-alpine --save "" --appendonly no`, Apple Silicon macOS, Node.js `v24.21.0`, HyperTS `--release`, 3-round medians after a 500-op warmup, with Wave 7 instance-owned UTF-8 decoding and `#simd` CRLF scanning):
+Measured head-to-head against `ioredis` (`6.1.1`) on the same live Docker Redis `8.8.0` container (`redis:8.8.0-alpine --save "" --appendonly no`, Apple Silicon macOS, Node.js `v24.21.0`, HyperTS `--release`, 3-round medians after a 500-op warmup at machine load `{3.25, 2.73, 2.30}`):
 
-| Workload | `hyper-redis` (Node 24, RESP3) | `hyper-redis` (HyperTS Native `--release`, RESP3) |
-| --- | ---: | ---: |
-| **1. Sequential `GET` (5,000 ops)** | 830.98 ms *(6,017 ops/s)* | **789.94 ms** *(6,330 ops/s)* |
-| **2. Pipelined `GET` 50×100 (5,000 ops)** | **15.21 ms** *(328,727 ops/s)* | 15.83 ms *(315,914 ops/s)* |
-| **3. Wide decode (2,000 × 20-field `HGETALL` + 1,000 × 10-key `MGET`, 50,000 items)** | 555.25 ms *(90,049 items/s)* | **507.73 ms** *(98,478 items/s)* |
+| Workload | `ioredis` `6.1.1` (Node 24, RESP2) | `hyper-redis` (Node 24, RESP3) | `hyper-redis` (HyperTS Native `--release`, RESP3) |
+| --- | ---: | ---: | ---: |
+| **1. Sequential `GET` (5,000 ops)** | 796.69 ms *(6,276 ops/s)* | 760.64 ms *(6,573 ops/s, **1.05x**)* | **753.85 ms** *(6,633 ops/s, **1.06x**)* |
+| **2. Pipelined `GET` 50×100 (5,000 ops)** | 15.36 ms *(325,435 ops/s)* | 16.49 ms *(303,225 ops/s)* | **13.29 ms** *(376,164 ops/s, **1.16x** vs `ioredis`)* |
+| **3. Wide decode (2,000 × 20-field `HGETALL` + 1,000 × 10-key `MGET`, 50,000 items)** | 508.86 ms *(98,259 items/s)* | **487.91 ms** *(102,478 items/s, **1.04x**)* | 489.40 ms *(102,166 items/s, **1.04x**)* |
+| **Total wall time** (`/usr/bin/time -p`, warmup + 3 rounds) | 4.15 s | **3.98 s** | 4.51 s |
+| **Total client CPU (user + sys)** | 0.46 s + 0.26 s = **0.72 s** | 0.51 s + 0.24 s = **0.75 s** | **0.20 s + 0.23 s = 0.43 s** *(**2.3x** less user CPU, **1.67x** less total CPU than `ioredis`)* |
 
 Notes:
 - **Sequential `GET`** and **Wide decode** are ~85% Docker loopback TCP RTT + Redis server latency.
-- **Pipelined `GET` 50×100** exercises batch RESP encoding and single-socket incremental RESP decoding at >315,000 ops/s on both runtimes.
+- **Pipelined `GET` 50×100** exercises batch RESP encoding and single-socket incremental RESP decoding; the HyperTS native release binary reaches **376,164 ops/s** (**1.16x** faster than `ioredis`) while using **1.67x less total CPU**.
 - **`HGETALL` decoding**: `hyper-redis` negotiates RESP3 and decodes native RESP3 `%` maps directly into `Map<string, string>` using an instance-owned `Utf8Decoder` (zero per-bulk-string `TextDecoder` allocations), while remaining transparent on RESP2 servers.
 
 Run the benchmark locally against any Redis server:
